@@ -46,7 +46,7 @@ docker run -d --name device-<name>-<udid>-connector --net infra --restart on-fai
 - `/var/lib/lockdown`: the pair records (a `wireless` device is paired over USB once, see [Connections](#connections)) and the identity of the tunnel, a volume of the device so they survive a new container. `backup/` keeps a copy of the pair record of a USB device, see [Pair record backup](#pair-record-backup).
 - `/opt/zebrunner/devimages`: the downloaded Developer Disk Images, one volume shared by the devices of the host.
 - `/tmp/log`: the logs (WDA, the tunnel), the volume of the device shared with its Appium and uploader containers.
-- `WDA_FILE`: the IPA of WDA, installed when the device has no WDA.
+- `WDA_FILE`: the IPA of WDA, installed when the device has no WDA or its WDA was not installed from this file (its SHA-256 is kept in `/var/lib/lockdown/wda/<udid>.sha256`).
 - Other connections: `wireless` and `proxy` add `-e DEVICE_CONNECTION=<connection> -e DEVICE_ADDRESS=<address>` (no USB device). On macOS (`-e HOST_OS=DARWIN`) Docker has no USB: there is no `--device`, `--cap-add` and `--sysctl`, a USB or wireless device is reached over the usbmuxd of the host (`-e USBMUXD_SOCKET_ADDRESS=host.docker.internal:2222`, relayed by mcloud-agent); a simulator adds `-e DEVICE_CONNECTION=ios-sim -e HOST_SSH_USER=<user> -e DEVICE_WDA_PORT=<port> -v <agent>/ssh/id_ed25519:/opt/zebrunner/ssh/id_ed25519:ro` and its `WDA_FILE` is a simulator build.
 - No port is published: the other containers of the device reach usbmuxd (`USBMUXD_PORT`), WDA (`WDA_PORT`, `MJPEG_PORT`) and the shared tunnel on the docker network.
 
@@ -66,7 +66,7 @@ Set these environment variables when starting the container. `DEVICE_UDID` is re
 | `USBMUXD_PORT` | `2222` | Local TCP port used to forward usbmuxd connections. |
 | `CONNECTOR_PEERS` | empty | The names of the containers (separated by commas) that open connections to the connector, the STF and appium containers of the device (mcloud-agent passes them); the new connections of every other host of the docker networks of the container are dropped, see [Peer filter](#peer-filter). Empty: no filter. |
 | `PEER_FILTER_INTERVAL` | `2` | The seconds between the resolutions of `CONNECTOR_PEERS`: a recreated peer gets its new address. |
-| `WDA_FILE` | `/tmp/zebrunner/WebDriverAgent.ipa` | WDA IPA path used for installation on Linux when WDA is not already installed. |
+| `WDA_FILE` | `/tmp/zebrunner/WebDriverAgent.ipa` | WDA IPA path used for installation when WDA is not installed or was installed from another file: the SHA-256 of the installed file is kept in `/var/lib/lockdown/wda/<udid>.sha256`, a changed file replaces the WDA of the device on the next start. Without the file an installed WDA is used as is. |
 | `WDA_BUNDLEID` | `com.facebook.WebDriverAgentRunner.xctrunner` | WDA application bundle identifier. `ios-sim`: letters, digits, `.` and `-` only, any other value is an error. |
 | `TEST_RUNNER_BUNDLE_ID` | same as `WDA_BUNDLEID` | XCTest runner bundle identifier. |
 | `XCTEST_CONFIG` | `WebDriverAgentRunner.xctest`, `WebDriverAgentRunner_tvOS.xctest` for Apple TV | XCTest configuration passed to `ios runwda`. The default depends on the detected device type, a value set manually is never replaced. |
@@ -95,7 +95,7 @@ Set these environment variables when starting the container. `DEVICE_UDID` is re
 | `VERBOSE` | `false` | Enable Bash command tracing. |
 | `RUST_LOG` | `info` | `wireless` on Linux: the log level of netmuxd (`error`, `warn`, `info`, `debug`, `trace`). |
 
-When WDA is not installed on the device, make the IPA available at `WDA_FILE` (for example, by mounting it into the container). The container also needs access to the device or to the configured usbmuxd service; the required device and network mounts depend on the host and deployment environment. The built-in usbmuxd needs USB access, the iOS 17+ tunnel reads the pair records from `/var/lib/lockdown`, and the Developer Disk Images come from `DDI_DIR` or are downloaded into `/opt/zebrunner/devimages/` on demand (see [Developer Disk Images](#developer-disk-images)).
+When WDA is not installed on the device, or to replace it with another build, make the IPA available at `WDA_FILE` (for example, by mounting it into the container). The container also needs access to the device or to the configured usbmuxd service; the required device and network mounts depend on the host and deployment environment. The built-in usbmuxd needs USB access, the iOS 17+ tunnel reads the pair records from `/var/lib/lockdown`, and the Developer Disk Images come from `DDI_DIR` or are downloaded into `/opt/zebrunner/devimages/` on demand (see [Developer Disk Images](#developer-disk-images)).
 
 ## Connections
 
