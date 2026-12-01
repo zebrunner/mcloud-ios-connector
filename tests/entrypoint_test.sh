@@ -845,6 +845,26 @@ HOST_OS=LINUX
 touch "$WDA_FILE"
 run_entrypoint
 check_contains "WDA is installed from the file" "install --path=${WDA_FILE} --udid=00008030-TEST" "$(calls ios)"
+check "the hash of the installed file is kept" "$(sha256sum < "$WDA_FILE" | cut -d ' ' -f 1)" "$(cat "${WORK}/lockdown/wda/00008030-TEST.sha256" 2> /dev/null)"
+
+# the lockdown volume keeps the hash of the installed file: the same file is not installed again, another one is
+scenario
+HOST_OS=LINUX
+echo wda-1 > "$WDA_FILE"
+run_entrypoint
+check_contains "installed WDA without a kept hash is installed again" "install --path=${WDA_FILE} --udid=00008030-TEST" "$(calls ios)"
+check_contains "installed WDA of another file is reported" "is installed, but not from this" "$OUT"
+rerun_entrypoint
+check_not_contains "WDA of the same file is not installed again" "install --path" "$(calls ios)"
+check_contains "WDA of the same file is used" "is already installed" "$OUT"
+echo wda-2 > "$WDA_FILE"
+rerun_entrypoint
+check_contains "WDA of a changed file is installed again" "install --path=${WDA_FILE} --udid=00008030-TEST" "$(calls ios)"
+check "the hash of the changed file is kept" "$(sha256sum < "$WDA_FILE" | cut -d ' ' -f 1)" "$(cat "${WORK}/lockdown/wda/00008030-TEST.sha256" 2> /dev/null)"
+FAKE_INSTALL=fail
+echo wda-3 > "$WDA_FILE"
+rerun_entrypoint
+check "a failed install drops the kept hash" "false" "$([[ -e "${WORK}/lockdown/wda/00008030-TEST.sha256" ]] && echo true || echo false)"
 
 section "WDA start and port forwarding"
 scenario

@@ -1082,10 +1082,22 @@ fi
 rm -f "$imageMountFailingFile"
 
 #### Check if WDA is already installed
-if ios apps --udid="$DEVICE_UDID" | grep -v grep | grep "$WDA_BUNDLEID" > /dev/null 2>&1; then
+# the SHA-256 of the WDA_FILE installed by the connector: another WDA_FILE (a new wda_file of mcloud-agent) replaces the
+# installed WDA, the lockdown volume survives a new container
+wdaHashFile="${lockdownDir}/wda/${DEVICE_UDID}.sha256"
+wdaFileHash=""
+[[ -f "$WDA_FILE" ]] && wdaFileHash=$(sha256sum < "$WDA_FILE" | cut -d ' ' -f 1)
+wdaInstalled=0
+ios apps --udid="$DEVICE_UDID" | grep -v grep | grep "$WDA_BUNDLEID" > /dev/null 2>&1 && wdaInstalled=1
+if [[ "$wdaInstalled" == 1 && (-z "$wdaFileHash" || "$(cat "$wdaHashFile" 2> /dev/null)" == "$wdaFileHash") ]]; then
   logger "'$WDA_BUNDLEID' app is already installed"
 else
-  logger "'$WDA_BUNDLEID' app is not installed"
+  if [[ "$wdaInstalled" == 1 ]]; then
+    logger "'$WDA_BUNDLEID' app is installed, but not from this '$WDA_FILE': installing it again"
+  else
+    logger "'$WDA_BUNDLEID' app is not installed"
+  fi
+  rm -f "$wdaHashFile"
 
   # the container installs WDA on every host: on macOS over the usbmuxd of the host
   if [[ ! -f "$WDA_FILE" ]]; then
@@ -1104,6 +1116,8 @@ else
     logger "ERROR" "Exiting!"
     exit 0
   fi
+  mkdir -p "$(dirname "$wdaHashFile")"
+  echo "$wdaFileHash" > "$wdaHashFile"
 fi
 
 #### Start WDA
