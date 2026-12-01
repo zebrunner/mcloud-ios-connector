@@ -290,7 +290,7 @@ scenario() {
   rm -rf "${WORK}/lockdown"
   unset DEBUG VERBOSE TEST_RUNNER_BUNDLE_ID XCTEST_CONFIG DEVICE_WDA_PORT DEVICE_MJPEG_PORT
   unset ALLOW_REBOOT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL WDA_BIND_ADDRESS REBOOT_CONFIRM_TIMEOUT
-  unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES
+  unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES DDI_DOWNLOAD
   rm -f "${WORK}/peers"
   export FAKE_PASSCODE=0
 }
@@ -813,6 +813,43 @@ FAKE_DDI_MOUNT_RESULT='error mounting image'
 FAKE_IMAGE_RESULT='error mounting image'
 run_entrypoint
 check "failed mounts of both sources restart" "1" "$STATUS"
+
+# DDI_DOWNLOAD=false: only the images of DDI_DIR, go-ios does not download one
+scenario
+fake_ddi_versions 16.4
+export DDI_DOWNLOAD=FALSE
+run_entrypoint
+check_contains "DDI_DOWNLOAD=false mounts the image of DDI_DIR" "image mount --path=${WORK}/ddi/DeveloperDiskImages/16.4/DeveloperDiskImage.dmg" "$(calls ios)"
+check_contains "DDI_DOWNLOAD is case-insensitive" "Developer Image source: DDI_DIR" "$OUT"
+
+scenario
+fake_ddi_versions 16.7
+export DDI_DOWNLOAD=false
+run_entrypoint
+check_not_contains "DDI_DOWNLOAD=false does not download the image" "image auto" "$(calls ios)"
+check_contains "DDI_DOWNLOAD=false without the image is reported" "has no Developer Image of Phone 16.4.1, DDI_DOWNLOAD=false: go-ios does not download one." "$OUT"
+check_contains "DDI_DOWNLOAD=false without the image is not mounted" "Developer Image is not mounted." "$OUT"
+check "DDI_DOWNLOAD=false without the image restarts" "1" "$STATUS"
+
+scenario
+fake_ddi_versions 16.4
+FAKE_DDI_MOUNT_RESULT='error mounting image'
+export DDI_DOWNLOAD=false
+run_entrypoint
+check_not_contains "DDI_DOWNLOAD=false does not download after a failed mount" "image auto" "$(calls ios)"
+check_contains "a failed mount with DDI_DOWNLOAD=false is reported" "is not mounted, DDI_DOWNLOAD=false" "$OUT"
+
+scenario
+export DDI_DOWNLOAD=false
+run_entrypoint
+check_contains "DDI_DOWNLOAD=false without DDI_DIR is reported" "There is no DDI_DIR '${WORK}/ddi', DDI_DOWNLOAD=false" "$OUT"
+check_not_contains "DDI_DOWNLOAD=false without DDI_DIR does not download" "image auto" "$(calls ios)"
+
+scenario
+export DDI_DOWNLOAD=no
+run_entrypoint
+check_contains "invalid DDI_DOWNLOAD is reported" "DDI_DOWNLOAD must be true or false, but it is 'no'." "$OUT"
+check "invalid DDI_DOWNLOAD exits with 0" "0" "$STATUS"
 
 section "WDA installation"
 scenario

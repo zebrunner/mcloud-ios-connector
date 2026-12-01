@@ -52,7 +52,7 @@ docker run -d --name device-<name>-<udid>-connector --net infra --restart on-fai
 
 ## Configuration
 
-Set these environment variables when starting the container. `DEVICE_UDID` is required. The entrypoint validates the configuration before anything is started, logs every invalid variable and exits with `0`: `DEVICE_UDID`, `HOST_OS`, `DEVICE_CONNECTION`, `DEVICE_ADDRESS` (required for `proxy`, and for `wireless` without `USBMUXD_SOCKET_ADDRESS`), the non-negative integers `POLLING_SEC`, `USBMUXD_PORT`, `WDA_PORT`, `MJPEG_PORT`, `WDA_WAIT_TIMEOUT`, `DEVICE_UNAVAILABLE_TIMEOUT`, `DEVICE_WDA_PORT`, `DEVICE_MJPEG_PORT`, `WDA_FAILURES_BEFORE_REBOOT` (also not `0`), `REBOOT_INTERVAL` and `REBOOT_CONFIRM_TIMEOUT`, `ALLOW_REBOOT` (`true` or `false`), `WDA_BIND_ADDRESS` (`auto`, `all` or an IPv4 or IPv6 address); for `ios-sim` also `HOST_OS` (`DARWIN` only), `HOST_SSH_USER` (required), `HOST_SSH_PORT` and `HOST_SSH_PROXY_PORT` (non-negative integers).
+Set these environment variables when starting the container. `DEVICE_UDID` is required. The entrypoint validates the configuration before anything is started, logs every invalid variable and exits with `0`: `DEVICE_UDID`, `HOST_OS`, `DEVICE_CONNECTION`, `DEVICE_ADDRESS` (required for `proxy`, and for `wireless` without `USBMUXD_SOCKET_ADDRESS`), the non-negative integers `POLLING_SEC`, `USBMUXD_PORT`, `WDA_PORT`, `MJPEG_PORT`, `WDA_WAIT_TIMEOUT`, `DEVICE_UNAVAILABLE_TIMEOUT`, `DEVICE_WDA_PORT`, `DEVICE_MJPEG_PORT`, `WDA_FAILURES_BEFORE_REBOOT` (also not `0`), `REBOOT_INTERVAL` and `REBOOT_CONFIRM_TIMEOUT`, `ALLOW_REBOOT` and `DDI_DOWNLOAD` (`true` or `false`), `WDA_BIND_ADDRESS` (`auto`, `all` or an IPv4 or IPv6 address); for `ios-sim` also `HOST_OS` (`DARWIN` only), `HOST_SSH_USER` (required), `HOST_SSH_PORT` and `HOST_SSH_PROXY_PORT` (non-negative integers).
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ Set these environment variables when starting the container. `DEVICE_UDID` is re
 | `TEST_RUNNER_BUNDLE_ID` | same as `WDA_BUNDLEID` | XCTest runner bundle identifier. |
 | `XCTEST_CONFIG` | `WebDriverAgentRunner.xctest`, `WebDriverAgentRunner_tvOS.xctest` for Apple TV | XCTest configuration passed to `ios runwda`. The default depends on the detected device type, a value set manually is never replaced. |
 | `DDI_DIR` | `/opt/zebrunner/ddi` | The folder of a checkout of [zebrunner/DeveloperDiskImage](https://github.com/zebrunner/DeveloperDiskImage) (a read-only mount, optional): the Developer Disk Images mounted before the ones go-ios downloads, see [Developer Disk Images](#developer-disk-images). |
+| `DDI_DOWNLOAD` | `true` | `false`: only the images of `DDI_DIR` are mounted, go-ios does not download one (`ios image auto`, a third-party GitHub repository): a device without its image in `DDI_DIR` restarts and then stops like a failed mount. Case-insensitive, any other value than `true` or `false` is an error. |
 | `WDA_HOST` | `localhost` | Host used by the WDA health checks. |
 | `WDA_PORT` | `8100` | WDA HTTP port. |
 | `MJPEG_PORT` | `8101` | WDA MJPEG port. |
@@ -163,7 +164,7 @@ The developer services of a device (WDA, the apps, the screenshots) need its Dev
 | iOS 17+ | `PersonalizedImages/Xcode_iOS_DDI_Personalized` (personalized for the device by go-ios with the signing server of Apple) |
 | tvOS 17+ (Apple TV) | `PersonalizedImages/Xcode_tvOS_DDI_Personalized`: the iOS image has no identity of an Apple TV |
 
-Without `DDI_DIR`, without the image of the device (e.g. tvOS before 17) or when its mount fails, the connector runs `ios image auto` as before: go-ios downloads the image into the `/opt/zebrunner/devimages/` cache (before 17 from a GitHub repository of its catalog, 17+ the image of Xcode 15.4 from `deviceboxhq.com`) and mounts it. The log tells the source of the mounted image (`Developer Image source:`). go-ios mounts the personalized images with the image mounter only, the devices newer than the `BuildManifest.plist` of the image (which need its Cryptex variant) are not supported by either source.
+Without `DDI_DIR`, without the image of the device (e.g. tvOS before 17) or when its mount fails, the connector runs `ios image auto` as before (not with `DDI_DOWNLOAD=false`: then the image is not mounted, the log says `DDI_DOWNLOAD=false`): go-ios downloads the image into the `/opt/zebrunner/devimages/` cache (before 17 from a GitHub repository of its catalog, 17+ the image of Xcode 15.4 from `deviceboxhq.com`) and mounts it. The log tells the source of the mounted image (`Developer Image source:`). go-ios mounts the personalized images with the image mounter only, the devices newer than the `BuildManifest.plist` of the image (which need its Cryptex variant) are not supported by either source.
 
 ## Wireless: netmuxd
 
