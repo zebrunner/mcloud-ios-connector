@@ -194,6 +194,11 @@ case "$1" in
       echo "{\"level\":\"ERROR\",\"msg\":\"Failed running WDA\",\"error\":\"RunXUITestWithBundleIdsXcode12Ctx: cannot initiate a control session with capabilities: Timed out waiting for response for message:1 channel:1\"}"
       exit 1
     fi
+    # hang-ide: the same on iOS 17+ with the path of Xcode 15 of go-ios, only the line of the failure
+    if [[ "$FAKE_RUNWDA" == hang-ide ]]; then
+      echo "{\"level\":\"ERROR\",\"msg\":\"Failed running WDA\",\"error\":\"runXUITestWithBundleIdsXcode15Ctx: cannot initiate a IDE session: Timed out waiting for response for message:1 channel:1\"}"
+      exit 1
+    fi
     # FAKE_DROP=runwda: the network device leaves netmuxd while WDA starts
     [[ "$FAKE_DROP" == runwda ]] && rm -f "$FAKE_WORK/netmuxd.listed"
     [[ "$FAKE_RUNWDA" == nostart ]] || touch "$FAKE_WORK/wda_ok" ;;
@@ -1162,6 +1167,12 @@ rerun_entrypoint nowda
 check_contains "a hang within REBOOT_INTERVAL after the reboot needs a person" "seconds after its reboot (one per REBOOT_INTERVAL 21600 seconds): the device needs a person. Exiting!" "$OUT"
 check "a hang within REBOOT_INTERVAL after the reboot exits with 0" "0" "$STATUS"
 check "no second reboot within REBOOT_INTERVAL" "0" "$(reboots)"
+
+hang_scenario
+FAKE_RUNWDA=hang-ide
+run_entrypoint
+check_contains "the hang of the IDE session (iOS 17+, Xcode 15 path of go-ios) is reported" "WDA can't start: testmanagerd of the device does not answer" "$OUT"
+check "the start with the hang of the IDE session is counted" "1" "$(cat "$hangs" 2> /dev/null)"
 
 hang_scenario
 mkdir -p "$(dirname "$lastReboot")" "$(dirname "$hangs")"
