@@ -228,9 +228,10 @@ isWdaUp() {
 
 #### WDA can't start: testmanagerd of the device does not answer
 # WDA hangs at 'loading Accessibility', 'ios runwda' fails with a timeout of the control session of testmanagerd: a
-# restart of the containers does not help, a reboot of the device does. The output of the last 'ios runwda'
+# restart of the containers does not help, a reboot of the device does (iOS 17+ with the path of Xcode 15 of go-ios:
+# 'cannot initiate a IDE session'). The output of the last 'ios runwda'
 wdaRunOutputFile="/tmp/log/wda-run.out"
-wdaHangPattern='initiateControlSessionWithCapabilities|cannot initiate a control session|XCTestManager.*Timed out waiting for response'
+wdaHangPattern='initiateControlSessionWithCapabilities|cannot initiate a control session|cannot initiate a IDE session|XCTestManager.*Timed out waiting for response'
 # the hang was seen in this start of the container (runWda, in the background)
 wdaHangSeenFile="/tmp/zebrunner/wda-hang-seen"
 # the number of the starts of the container with the hang in a row: the filesystem of the container survives its
