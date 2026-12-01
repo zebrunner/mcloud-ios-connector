@@ -51,6 +51,9 @@ DEVICE_WDA_PORT="${DEVICE_WDA_PORT:-$WDA_PORT}"
 DEVICE_MJPEG_PORT="${DEVICE_MJPEG_PORT:-$MJPEG_PORT}"
 # The Developer Disk Images mounted before the ones go-ios downloads (see the Mount DeveloperDiskImage section)
 DDI_DIR="${DDI_DIR:-/opt/zebrunner/ddi}"
+# false: only the images of DDI_DIR are mounted, go-ios does not download one ('ios image auto')
+DDI_DOWNLOAD="${DDI_DOWNLOAD:-true}"
+DDI_DOWNLOAD="${DDI_DOWNLOAD,,}"
 # A reboot of the device when WDA can't start because testmanagerd of the device does not answer (see handleWdaHang)
 ALLOW_REBOOT="${ALLOW_REBOOT:-false}"
 ALLOW_REBOOT="${ALLOW_REBOOT,,}"
@@ -117,6 +120,10 @@ for var in "${numericVars[@]}"; do
     isConfigValid=0
   fi
 done
+if [[ ! "$DDI_DOWNLOAD" =~ ^(true|false)$ ]]; then
+  logger "ERROR" "DDI_DOWNLOAD must be true or false, but it is '$DDI_DOWNLOAD'."
+  isConfigValid=0
+fi
 if [[ ! "$ALLOW_REBOOT" =~ ^(true|false)$ ]]; then
   logger "ERROR" "ALLOW_REBOOT must be true or false, but it is '$ALLOW_REBOOT'."
   isConfigValid=0
@@ -1036,6 +1043,8 @@ ddiImage() {
 # {"err":"failed connecting to image mounter: Could not start service:com.apple.mobile.mobile_image_mounter with reason:'SessionInactive'. Have you mounted the Developer Image?","image":"/tmp/DeveloperDiskImages/16.4.1/DeveloperDiskImage.dmg","level":"error","msg":"error mounting image","time":"2023-08-04T11:25:53Z","udid":"d6afc6b3a65584ca0813eb8957c6479b9b6ebb11"}
 imageMountFailingFile="/tmp/zebrunner/image-mount-failing-since"
 res=""
+ddiNext=" trying the one of go-ios."
+[[ "$DDI_DOWNLOAD" == "true" ]] || ddiNext=" DDI_DOWNLOAD=false: go-ios does not download one."
 image=$(ddiImage)
 if [[ -n "$image" ]]; then
   logger "Mounting the Developer Image of DDI_DIR: '$image'."
@@ -1043,12 +1052,14 @@ if [[ -n "$image" ]]; then
   echo "$res" | jq --raw-input '. as $line | try (fromjson) catch $line'
   imageSource="DDI_DIR '$image'"
   if [[ "${res}" != *"success mounting image"* ]]; then
-    logger "WARN" "The Developer Image of DDI_DIR is not mounted, trying the one of go-ios."
+    logger "WARN" "The Developer Image of DDI_DIR is not mounted,${ddiNext}"
   fi
 elif [[ -d "$DDI_DIR" ]]; then
-  logger "WARN" "DDI_DIR '$DDI_DIR' has no Developer Image of ${deviceType} ${deviceOsVersion}, trying the one of go-ios."
+  logger "WARN" "DDI_DIR '$DDI_DIR' has no Developer Image of ${deviceType} ${deviceOsVersion},${ddiNext}"
+elif [[ "$DDI_DOWNLOAD" != "true" ]]; then
+  logger "WARN" "There is no DDI_DIR '$DDI_DIR',${ddiNext}"
 fi
-if [[ "${res}" != *"success mounting image"* ]]; then
+if [[ "${res}" != *"success mounting image"* && "$DDI_DOWNLOAD" == "true" ]]; then
   logger "Allow to download and mount DeveloperDiskImages automatically."
   res=$(ios image auto --basedir /opt/zebrunner/devimages/ --udid="$DEVICE_UDID" 2>&1)
   echo "$res" | jq --raw-input '. as $line | try (fromjson) catch $line'
