@@ -1282,7 +1282,7 @@ check_not_contains "a reboot that did not happen does not stop the next one" "th
 
 reboot_scenario
 DEVICE_CONNECTION=wireless
-DEVICE_ADDRESS=192.168.50.20
+DEVICE_ADDRESS=192.168.88.20
 FAKE_REBOOT=silent
 run_entrypoint
 check_contains "the reboot of a network device that stays in netmuxd is confirmed when it stops answering" "The device is rebooting: it stopped answering 2 seconds after 'ios reboot'." "$OUT"
@@ -1605,13 +1605,13 @@ section "wireless: netmuxd on Linux"
 scenario
 HOST_OS=LINUX
 DEVICE_CONNECTION=wireless
-DEVICE_ADDRESS=192.168.50.20
+DEVICE_ADDRESS=192.168.88.20
 FAKE_IOS_VERSION=18.7.10
 rm "${WORK}/wda_ok"
 run_entrypoint
 check "netmuxd serves the network device" "--disable-usb|--disable-mdns|--plist-storage|/var/lib/lockdown" "$(calls netmuxd)"
 check "usbmuxd is not started for a wireless device" "" "$(calls usbmuxd)"
-check "the device is added to netmuxd by its address" "add-network-device|00008030-TEST|192.168.50.20" "$(calls mcloud-ios)"
+check "the device is added to netmuxd by its address" "add-network-device|00008030-TEST|192.168.88.20" "$(calls mcloud-ios)"
 check_contains "the socket of netmuxd is forwarded to the port" "TCP-LISTEN:2222,reuseaddr,fork|UNIX-CONNECT:/var/run/usbmuxd" "$(calls socat)"
 check_contains "missing pair record is reported" "No pair record /var/lib/lockdown/00008030-TEST.plist" "$OUT"
 check "wireless device has no ncm" "" "$(calls go-ncm)"
@@ -1636,19 +1636,19 @@ netmuxd_scenario() {
   scenario
   HOST_OS=LINUX
   DEVICE_CONNECTION=wireless
-  DEVICE_ADDRESS=192.168.50.20
+  DEVICE_ADDRESS=192.168.88.20
   FAKE_NETMUXD=1
   rm "${WORK}/wda_ok"
 }
 # adds: the number of the add-network-device calls of the last run
 adds() {
-  count '^add-network-device|00008030-TEST|192.168.50.20$' "$(calls mcloud-ios)"
+  count '^add-network-device|00008030-TEST|192.168.88.20$' "$(calls mcloud-ios)"
 }
 
 netmuxd_scenario
 FAKE_DROP=holder
 run_entrypoint
-check_contains "the added device is logged" "netmuxd added the network device '00008030-TEST' at '192.168.50.20'." "$OUT"
+check_contains "the added device is logged" "netmuxd added the network device '00008030-TEST' at '192.168.88.20'." "$OUT"
 check "a reachable device is added once" "1" "$(adds)"
 check_contains "a device that left netmuxd is reported by the holder" "The network device '00008030-TEST' left netmuxd (its heartbeat failed: Wi-Fi dropped, the device sleeps or reboots). Restarting to add it again!" "$OUT"
 check "a device that left netmuxd restarts the container" "1" "$STATUS"
@@ -1657,7 +1657,7 @@ check_not_contains "a device that left netmuxd does not wait for 4 failed checks
 netmuxd_scenario
 FAKE_WIFI_BACK=3
 run_entrypoint
-check_contains "an unreachable device is reported by netmuxd" "netmuxd did not add the network device '00008030-TEST' at '192.168.50.20': error: netmuxd did not add the device (Result: 0)" "$OUT"
+check_contains "an unreachable device is reported by netmuxd" "netmuxd did not add the network device '00008030-TEST' at '192.168.88.20': error: netmuxd did not add the device (Result: 0)" "$OUT"
 check_contains "a device that is not in netmuxd is added again" "The network device '00008030-TEST' is not in netmuxd (it drops a device whose heartbeat failed): adding it again." "$OUT"
 check "the device is added until it is back (3 failed adds)" "4" "$(adds)"
 check_contains "the device that is back starts" "Device '00008030-TEST' is available." "$OUT"
@@ -1667,7 +1667,7 @@ netmuxd_scenario
 FAKE_WIFI_BACK=15
 DEVICE_UNAVAILABLE_TIMEOUT=0
 run_entrypoint
-check_contains "a device that does not answer after 10 polls is awaited in the container" "The network device '00008030-TEST' at '192.168.50.20' does not answer: awaiting it in the container, it is added to netmuxd again every 0 seconds (DEVICE_UNAVAILABLE_TIMEOUT 0)." "$OUT"
+check_contains "a device that does not answer after 10 polls is awaited in the container" "The network device '00008030-TEST' at '192.168.88.20' does not answer: awaiting it in the container, it is added to netmuxd again every 0 seconds (DEVICE_UNAVAILABLE_TIMEOUT 0)." "$OUT"
 check "DEVICE_UNAVAILABLE_TIMEOUT=0 awaits the device as long as it takes (15 failed adds)" "16" "$(adds)"
 check_contains "the awaited device starts in the same container" "Device '00008030-TEST' is available." "$OUT"
 check_not_contains "the awaited device does not restart the container" "Device is unavailable" "$OUT"
@@ -1727,13 +1727,13 @@ check "the device of an external usbmuxd is not checked in netmuxd" "0" "$(count
 section "proxy: WDA of another tool"
 scenario
 DEVICE_CONNECTION=proxy
-DEVICE_ADDRESS=192.168.50.30
+DEVICE_ADDRESS=192.168.88.30
 DEVICE_WDA_PORT=18100
 DEVICE_MJPEG_PORT=18101
 export DEVICE_WDA_PORT DEVICE_MJPEG_PORT
 run_entrypoint
-check_contains "WDA port is relayed" "TCP-LISTEN:8100,reuseaddr,fork|TCP:192.168.50.30:18100" "$(calls socat)"
-check_contains "MJPEG port is relayed" "TCP-LISTEN:8101,reuseaddr,fork|TCP:192.168.50.30:18101" "$(calls socat)"
+check_contains "WDA port is relayed" "TCP-LISTEN:8100,reuseaddr,fork|TCP:192.168.88.30:18100" "$(calls socat)"
+check_contains "MJPEG port is relayed" "TCP-LISTEN:8101,reuseaddr,fork|TCP:192.168.88.30:18101" "$(calls socat)"
 check "no usbmuxd for the proxy" "" "$(calls usbmuxd)$(calls netmuxd)"
 check "no go-ios for the proxy" "" "$(calls ios)"
 check_contains "relayed WDA becomes healthy" "Wda status is OK!" "$OUT"
@@ -1742,13 +1742,13 @@ check "lost relayed WDA exits with 1" "1" "$STATUS"
 
 scenario
 DEVICE_CONNECTION=proxy
-DEVICE_ADDRESS=192.168.50.30
+DEVICE_ADDRESS=192.168.88.30
 run_entrypoint
-check_contains "the device ports are WDA_PORT and MJPEG_PORT by default" "TCP:192.168.50.30:8100" "$(calls socat)"
+check_contains "the device ports are WDA_PORT and MJPEG_PORT by default" "TCP:192.168.88.30:8100" "$(calls socat)"
 
 scenario
 DEVICE_CONNECTION=proxy
-DEVICE_ADDRESS=192.168.50.30
+DEVICE_ADDRESS=192.168.88.30
 rm "${WORK}/wda_ok"
 run_entrypoint
 check_contains "unreachable relayed WDA restarts the container" "No response from WDA, or WDA is unhealthy. Restarting!" "$OUT"
@@ -1756,10 +1756,10 @@ check "unreachable relayed WDA exits with 1" "1" "$STATUS"
 
 scenario
 DEVICE_CONNECTION=proxy
-DEVICE_ADDRESS=192.168.50.30
+DEVICE_ADDRESS=192.168.88.30
 FAKE_RELAY=stop
 run_entrypoint
-check_contains "stopped relay is reported" "Relay of port 8100 to 192.168.50.30:8100 stopped. Restarting!" "$OUT"
+check_contains "stopped relay is reported" "Relay of port 8100 to 192.168.88.30:8100 stopped. Restarting!" "$OUT"
 check "stopped relay exits with 1" "1" "$STATUS"
 check_not_contains "stopped relay ends the entrypoint before its holder checks WDA" "Wda status is BROKEN!" "$OUT"
 
