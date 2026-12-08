@@ -13,8 +13,8 @@ The certificate `certs/apple-root-ca.crt` (Apple Root CA) is added to the CA bun
 ## Build
 
 ```bash
-make build VERSION=2.0   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.0 in the local docker
-make push VERSION=2.0    # built by docker buildx and pushed: docker login public.ecr.aws first
+make build VERSION=2.0.1   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.0.1 in the local docker
+make push VERSION=2.0.1    # built by docker buildx and pushed: docker login public.ecr.aws first
 ```
 
 `make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the
@@ -81,7 +81,8 @@ Set these environment variables when starting the container. `DEVICE_UDID` is re
 | `WDA_FAILURES_BEFORE_REBOOT` | `3` | The starts of the container in a row in which WDA can't start because of testmanagerd before the reboot (1 or more). |
 | `REBOOT_INTERVAL` | `21600` | At most one reboot of the device per this many seconds: WDA that can't start again within it stops the restarts (`0`). Only a confirmed reboot counts. |
 | `REBOOT_CONFIRM_TIMEOUT` | `30` | How long in seconds the device has to show its reboot after `ios reboot` (it leaves usbmuxd, stops answering or gets a new boot time), see [WDA can't start: reboot](#wda-cant-start-reboot). |
-| `WDA_LOG_FILE` | `/tmp/log/wda.log` | WDA log file. |
+| `WDA_LOG_FILE` | `/tmp/log/wda.log` | The file of the WDA log with `SHARE_WDA_LOG=true` (a volume shared with the appium container). |
+| `SHARE_WDA_LOG` | `false` | `true`: the connector writes the WDA log (the XCTest output of WebDriverAgent) to `WDA_LOG_FILE` and into its output, and appium moves it into the artifacts of each session (the same variable on both containers). `false`: there is no WDA log, go-ios discards it (it grows by gigabytes a day on a busy device). Case-insensitive, any other value than `true` or `false` is an error. |
 | `HOST_SSH_USER` | empty | `ios-sim`: the user of the macOS host (required). |
 | `HOST_SSH_HOST` | `host.docker.internal` | `ios-sim`: the macOS host. |
 | `HOST_SSH_PORT` | `22` | `ios-sim`: the ssh port of the macOS host (Remote Login). |
@@ -144,7 +145,7 @@ WDA and its MJPEG server have no authentication, so the connector makes WDA list
 - WDA bound to `127.0.0.1` does not answer on the Wi-Fi address of the device and on the address of the iOS 17+ tunnel: a tool that reaches WDA there (not through the connector) needs `WDA_BIND_ADDRESS=all` (the behaviour before) or the address it uses.
 - The MJPEG server of WDA follows `USE_IP` since [appium/WebDriverAgent 16.15.3](https://github.com/appium/WebDriverAgent/pull/1299) and in [zebrunner/WebDriverAgent](https://github.com/zebrunner/WebDriverAgent/pull/20) after `11.4.1`: an older build of WDA keeps `MJPEG_PORT` on every interface of the device, rebuild it to bind both ports.
 - A WDA started outside the container (macOS: Xcode or a script of the host) and the one of `proxy` listen where their tool starts them.
-- The log tells the address before the start of WDA: `WebDriverAgent listens on 127.0.0.1 only (USE_IP, WDA_BIND_ADDRESS=auto)`; the WDA log (`WDA_LOG_FILE`) has `Using custom binding IP address: 127.0.0.1`.
+- The log tells the address before the start of WDA: `WebDriverAgent listens on 127.0.0.1 only (USE_IP, WDA_BIND_ADDRESS=auto)`; with `SHARE_WDA_LOG=true` the WDA log (`WDA_LOG_FILE`) has `Using custom binding IP address: 127.0.0.1`.
 
 ## Shared tunnel
 
@@ -188,7 +189,7 @@ The copy holds the private key of the host for the device, like the record: the 
 
 ## WDA can't start: reboot
 
-Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of the containers: WDA hangs at `loading Accessibility` (`/tmp/log/wda.log`), `ios runwda` fails with `cannot initiate a control session with capabilities: Timed out waiting for response` (iOS 17+: `cannot initiate a IDE session: Timed out waiting for response`) and every new container fails the same way. Only a reboot of the device helps. The connector counts the starts of the container with this failure in a row (`/tmp/zebrunner/wda-hang-starts`, it survives the restarts of the container; a WDA that answers resets it). After `WDA_FAILURES_BEFORE_REBOOT` of them:
+Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of the containers: WDA hangs at `loading Accessibility` (in the WDA log with `SHARE_WDA_LOG=true`; the hang is detected from the output of `ios runwda` either way), `ios runwda` fails with `cannot initiate a control session with capabilities: Timed out waiting for response` (iOS 17+: `cannot initiate a IDE session: Timed out waiting for response`) and every new container fails the same way. Only a reboot of the device helps. The connector counts the starts of the container with this failure in a row (`/tmp/zebrunner/wda-hang-starts`, it survives the restarts of the container; a WDA that answers resets it). After `WDA_FAILURES_BEFORE_REBOOT` of them:
 
 - `ALLOW_REBOOT=false` (the default): nothing else changes, the log says `Device reboot is recommended`.
 - `ALLOW_REBOOT=true` (`usb` and `wireless`): `ios reboot`, then exit `1`; the containers of the device are created again when it reconnects. A WDA that keeps failing does not reboot it in a loop: within `REBOOT_INTERVAL` after a reboot (its time is kept in `/var/lib/lockdown/reboot/<udid>`, the lockdown volume survives a new container) the connector exits with `0`, the device needs a person.

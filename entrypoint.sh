@@ -65,6 +65,9 @@ REBOOT_CONFIRM_TIMEOUT="${REBOOT_CONFIRM_TIMEOUT:-30}"
 # address of the device (of the macOS host for a simulator), see the WebDriverAgent address section
 WDA_BIND_ADDRESS="${WDA_BIND_ADDRESS:-auto}"
 WDA_BIND_ADDRESS="${WDA_BIND_ADDRESS,,}"
+# true: WDA writes its XCTest log to WDA_LOG_FILE, appium shares it with the session (the same variable of appium)
+SHARE_WDA_LOG="${SHARE_WDA_LOG:-false}"
+SHARE_WDA_LOG="${SHARE_WDA_LOG,,}"
 # The volume of the device with the pair records: it survives a new container
 lockdownDir="/var/lib/lockdown"
 
@@ -126,6 +129,10 @@ if [[ ! "$DDI_DOWNLOAD" =~ ^(true|false)$ ]]; then
 fi
 if [[ ! "$ALLOW_REBOOT" =~ ^(true|false)$ ]]; then
   logger "ERROR" "ALLOW_REBOOT must be true or false, but it is '$ALLOW_REBOOT'."
+  isConfigValid=0
+fi
+if [[ ! "$SHARE_WDA_LOG" =~ ^(true|false)$ ]]; then
+  logger "ERROR" "SHARE_WDA_LOG must be true or false, but it is '$SHARE_WDA_LOG'."
   isConfigValid=0
 fi
 if [[ "$WDA_FAILURES_BEFORE_REBOOT" =~ ^0+$ ]]; then
@@ -1135,8 +1142,15 @@ fi
 
 # runWda: runs WDA with go-ios in the background and again when it ends; 10 failed starts in a row stop the container
 runWda() {
-  touch "${WDA_LOG_FILE}"
-  tail -f "${WDA_LOG_FILE}" &
+  # without --log-output go-ios discards the XCTest log of WDA: it grows by GBs a day and only appium shares it
+  local logArgs=()
+  if [[ "$SHARE_WDA_LOG" == "true" ]]; then
+    logArgs=(--log-output="${WDA_LOG_FILE}")
+    touch "${WDA_LOG_FILE}"
+    tail -f "${WDA_LOG_FILE}" &
+  else
+    logger "INFO" "The WDA log is off, SHARE_WDA_LOG=true writes it to '${WDA_LOG_FILE}' and shares it with the sessions."
+  fi
   # This is temporary solution for modal dialogs which prevent WDA startup.
   logger "Resetting springboard process and waiting for 5 seconds."
   ios kill com.apple.springboard --udid="$DEVICE_UDID"
@@ -1161,7 +1175,7 @@ runWda() {
         --env MJPEG_SERVER_PORT="$MJPEG_PORT" \
         "${bindArgs[@]}" \
         --env UITEST_DISABLE_ANIMATIONS=YES \
-        --log-output="${WDA_LOG_FILE}" \
+        "${logArgs[@]}" \
         --udid="$DEVICE_UDID" 2>&1 | tee "$wdaRunOutputFile"
       if grep -qi "invalid code signature" "$wdaRunOutputFile"; then
         logger "ERROR" "WDA can't be launched: invalid code signature, inadequate entitlements or its profile is not trusted by the user."
