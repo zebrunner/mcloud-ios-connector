@@ -103,7 +103,9 @@ ENV DEVICE_UDID="" \
     WDA_FAILURES_BEFORE_REBOOT=3 \
     REBOOT_INTERVAL=21600 \
     REBOOT_CONFIRM_TIMEOUT=30 \
+    # true: WDA writes its log to WDA_LOG_FILE and appium shares it with the sessions (the same variable of appium)
     WDA_LOG_FILE=/tmp/log/wda.log \
+    SHARE_WDA_LOG=false \
     WDA_BUNDLEID=com.facebook.WebDriverAgentRunner.xctrunner \
     TEST_RUNNER_BUNDLE_ID="" \
     XCTEST_CONFIG="" \

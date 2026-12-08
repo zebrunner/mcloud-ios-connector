@@ -52,7 +52,7 @@ realJq="$(command -v jq)"
 [[ -n "$realJq" ]] || skip "requires jq"
 stub jq "if [[ \"\$1\" == --raw-input ]]; then cat; else exec '${realJq}' \"\$@\"; fi"
 stub hostname 'echo "172.18.0.5 fd00::5"'
-stub tail 'exit 0'
+record_stub tail
 # the entrypoint holder sleeps 33 seconds between the WDA checks: before the first one WDA stops answering,
 # with FAKE_FLAP=1 it answers again before the second one;
 # a failing background process (FAKE_PGREP is not ok) is awaited, its failure is the file with the exit code;
@@ -290,7 +290,7 @@ scenario() {
   rm -rf "${WORK}/lockdown"
   unset DEBUG VERBOSE TEST_RUNNER_BUNDLE_ID XCTEST_CONFIG DEVICE_WDA_PORT DEVICE_MJPEG_PORT
   unset ALLOW_REBOOT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL WDA_BIND_ADDRESS REBOOT_CONFIRM_TIMEOUT
-  unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES DDI_DOWNLOAD
+  unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES DDI_DOWNLOAD SHARE_WDA_LOG
   rm -f "${WORK}/peers"
   export FAKE_PASSCODE=0
 }
@@ -1000,13 +1000,41 @@ check_contains "WDA runs with the default bundle" "runwda --bundleid=com.faceboo
 check_contains "WDA gets its ports" "--env USE_PORT=8100 --env MJPEG_SERVER_PORT=8101" "$(calls ios)"
 check_contains "WDA of a usb device listens on the loopback" "--env MJPEG_SERVER_PORT=8101 --env USE_IP=127.0.0.1 --env UITEST_DISABLE_ANIMATIONS=YES" "$(calls ios)"
 check_contains "the address of WDA is logged" "WebDriverAgent listens on 127.0.0.1 only (USE_IP, WDA_BIND_ADDRESS=auto)" "$OUT"
-check_contains "WDA gets the log file" "--log-output=${WORK}/wda.log --udid=00008030-TEST" "$(calls ios)"
+check_not_contains "WDA gets no log file by default" "--log-output" "$(calls ios)"
+check_not_contains "the WDA log is not followed by default" "-f|${WORK}/wda.log" "$(calls tail)"
+check_contains "the WDA log is reported as off" "The WDA log is off, SHARE_WDA_LOG=true writes it" "$OUT"
 check_contains "springboard is reset before WDA" "kill com.apple.springboard" "$(calls ios)"
 check_contains "lost WDA process is restarted" "'ios runwda' process broke. Attempt to recover." "$OUT"
 check_contains "restarted WDA is detected" "WDA already started" "$OUT"
 check "WDA is started once" "1" "$(count '^runwda' "$(calls ios)")"
 check_contains "ports are forwarded" "forward 8100 8100" "$(calls ios)"
 check_contains "WDA becomes healthy" "Wda status is OK!" "$OUT"
+
+# SHARE_WDA_LOG=true: the WDA log is written to WDA_LOG_FILE for appium and into the output
+scenario
+HOST_OS=LINUX
+export SHARE_WDA_LOG=TRUE
+rm -f "${WORK}/wda.log" "${WORK}/wda_ok"
+run_entrypoint
+check_contains "SHARE_WDA_LOG=true gives WDA the log file" "--log-output=${WORK}/wda.log --udid=00008030-TEST" "$(calls ios)"
+check_contains "SHARE_WDA_LOG=true follows the WDA log" "-f|${WORK}/wda.log" "$(calls tail)"
+check "SHARE_WDA_LOG=true creates the WDA log" "true" "$([[ -f "${WORK}/wda.log" ]] && echo true || echo false)"
+check_not_contains "SHARE_WDA_LOG is case-insensitive" "The WDA log is off" "$OUT"
+
+scenario
+HOST_OS=LINUX
+export SHARE_WDA_LOG=false
+rm -f "${WORK}/wda.log" "${WORK}/wda_ok"
+run_entrypoint
+check_not_contains "SHARE_WDA_LOG=false gives WDA no log file" "--log-output" "$(calls ios)"
+check "SHARE_WDA_LOG=false does not create the WDA log" "false" "$([[ -e "${WORK}/wda.log" ]] && echo true || echo false)"
+check_contains "SHARE_WDA_LOG=false starts WDA" "Wda status is OK!" "$OUT"
+
+scenario
+export SHARE_WDA_LOG=yes
+run_entrypoint
+check_contains "invalid SHARE_WDA_LOG is reported" "SHARE_WDA_LOG must be true or false, but it is 'yes'." "$OUT"
+check "invalid SHARE_WDA_LOG exits with 0" "0" "$STATUS"
 
 scenario
 HOST_OS=LINUX
