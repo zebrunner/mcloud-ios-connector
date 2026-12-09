@@ -1,0 +1,1 @@
+Connector of an iOS or tvOS device of Zebrunner MCloud: usbmuxd, the Developer Disk Image, the start and the monitoring of WebDriverAgent, for the Appium and STF containers of the device.
