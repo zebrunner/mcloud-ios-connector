@@ -11,7 +11,7 @@ RUN env CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} GOTOOLCHAIN=local g
 
 # netmuxd: the usbmuxd of the network (Wi-Fi) devices on Linux, built for musl: the release binaries need glibc 2.38.
 # Cargo.lock of the release pins the crates
-FROM rust:1.100.0-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS netmuxd
+FROM rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS netmuxd
 
 WORKDIR /src
 RUN apk add --no-cache \
@@ -26,11 +26,11 @@ RUN apk add --no-cache \
 
 # usbmuxd: the usbmuxd of the USB devices, the commit 2efa75a of libimobiledevice/usbmuxd (1.1.1-71-g2efa75a: the release
 # 1.1.1 of 2020 misses the support of the recent iOS versions), built against the libimobiledevice libraries of the image
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS usbmuxd
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS usbmuxd
 
 WORKDIR /src
 RUN apk add --no-cache \
-        build-base=0.5-r4 autoconf=2.73-r0 automake=1.18.1-r1 libtool=2.6.0-r1 pkgconf=2.5.1-r0 libusb-dev=1.0.30-r0 \
+        build-base=0.5-r4 autoconf=2.73-r0 automake=1.18.1-r1 libtool=2.6.2-r1 pkgconf=3.0.11-r0 libusb-dev=1.0.30-r0 \
         libplist-dev=2.7.0-r1 libimobiledevice-dev=1.4.0-r0 libimobiledevice-glue-dev=1.3.2-r0 && \
     wget -q -O /tmp/usbmuxd.tar.gz https://github.com/libimobiledevice/usbmuxd/archive/2efa75a0a9ca73f2a5b6ec71e5ae6cb43cdab580.tar.gz && \
     echo "23636e3ce3d24ddb0e7ff790710a95fa7354b6ee33c3b53dc10ddcabc099e67f  /tmp/usbmuxd.tar.gz" > /tmp/usbmuxd.sha256 && \
@@ -72,7 +72,7 @@ RUN apk add --no-cache \
         build-base=0.5-r4 pkgconf=2.5.1-r0 libusb-dev=1.0.30-r0 && \
     env CGO_ENABLED=1 GOTOOLCHAIN=local go build -trimpath -ldflags="-s -w" -o /out/go-ncm ./cmd/cdc-ncm
 
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 ENV DEVICE_UDID="" \
     DEVICE_CONNECTION=usb \
@@ -134,10 +134,10 @@ RUN mkdir -p /tmp/log /tmp/zebrunner /opt/zebrunner/devimages && \
     # All the packages are in the main and community repositories of the pinned release, so no edge/testing is needed;
     # busybox-extras needs the busybox of its release: busybox, busybox-binsh and ssl_client of the base image are upgraded
     apk add --no-cache \
-        bash=5.3.9-r1 nano=9.3-r0 jq=1.8.2-r0 curl=8.23.0-r0 socat=1.8.1.3-r0 libc6-compat=1.1.0-r4 \
-        busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 \
-        busybox-extras=1.37.0-r32 libimobiledevice-glue=1.3.2-r0 libusb=1.0.30-r0 libimobiledevice=1.4.0-r0 \
-        net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.3_p1-r2 iptables=1.8.13-r0 && \
+        bash=5.3.9-r2 nano=9.3-r0 jq=1.8.2-r0 curl=8.23.0-r0 socat=1.8.1.3-r1 libc6-compat=1.1.0-r5 \
+        busybox=1.38.0-r9 busybox-binsh=1.38.0-r9 ssl_client=1.38.0-r9 \
+        busybox-extras=1.38.0-r9 libimobiledevice-glue=1.3.2-r0 libusb=1.0.30-r0 libimobiledevice=1.4.0-r0 \
+        net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.6_p2-r0 iptables=1.8.13-r0 && \
     update-ca-certificates
 
 COPY --from=goios /out/ios /usr/local/bin/
