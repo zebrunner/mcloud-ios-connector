@@ -89,6 +89,7 @@ check_contains "entrypoint" '"Entrypoint":["/opt/zebrunner/entrypoint.sh"]' "$co
 # the literal text of the image configuration
 # shellcheck disable=SC2016
 check_contains "healthcheck checks WDA status" 'WDA_HOST}:${WDA_PORT}/status' "$config"
+check_contains "healthcheck every minute, every 10 s while the container starts" '"Interval":60000000000,"Timeout":5000000000,"StartPeriod":120000000000,"StartInterval":10000000000' "$config"
 for env in POLLING_SEC=5 DEVICE_UNAVAILABLE_TIMEOUT=600 LOGGER_LEVEL=INFO WDA_PORT=8100 MJPEG_PORT=8101 USBMUXD_PORT=2222 \
   WDA_WAIT_TIMEOUT=30 DEBUG=false DEVICE_CONNECTION=usb HOST_SSH_HOST=host.docker.internal HOST_SSH_PORT=22 \
   DDI_DIR=/opt/zebrunner/ddi HOST_OS=LINUX RUST_LOG=info CONNECTOR_PEERS= PEER_FILTER_INTERVAL=2; do
