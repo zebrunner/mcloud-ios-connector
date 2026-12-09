@@ -13,8 +13,8 @@ The certificate `certs/apple-root-ca.crt` (Apple Root CA) is added to the CA bun
 ## Build
 
 ```bash
-make build VERSION=2.0.2   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.0.2 in the local docker
-make push VERSION=2.0.2    # built by docker buildx and pushed: docker login public.ecr.aws first
+make build VERSION=2.1   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.1 in the local docker
+make push VERSION=2.1    # built by docker buildx and pushed: docker login public.ecr.aws first
 ```
 
 `make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the
