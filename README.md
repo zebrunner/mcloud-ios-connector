@@ -13,8 +13,8 @@ The certificate `certs/apple-root-ca.crt` (Apple Root CA) is added to the CA bun
 ## Build
 
 ```bash
-make build VERSION=2.0.2   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.0.2 in the local docker
-make push VERSION=2.0.2    # built by docker buildx and pushed: docker login public.ecr.aws first
+make build VERSION=2.0.3   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.0.3 in the local docker
+make push VERSION=2.0.3    # built by docker buildx and pushed: docker login public.ecr.aws first
 ```
 
 `make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the
@@ -22,7 +22,7 @@ make push VERSION=2.0.2    # built by docker buildx and pushed: docker login pub
 `mcloud` (docker-container driver), which it creates once; another platform than the one of the machine needs QEMU
 (`docker run --privileged --rm tonistiigi/binfmt --install all`).
 
-The file `VERSION` is the release in work (bumped by hand after a release, CONVENTIONS.md#versions). The `publish` job of CI pushes the image of every merge into `develop` after all the checks passed: `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>-develop-<sha>` (7 characters of the commit) and `<VERSION>-develop-latest`, the newest commit of `develop`. Each platform is built on a runner of its own (arm64 on an arm64 runner) and pushed by digest, with the cache of GitHub Actions (`PUSH_OUTPUT` and `PUSH_CACHE` of `make push`), then the job merges them into the image. A release is the tag `<VERSION>` of a merge of `develop` into `main` (CONVENTIONS.md#versions): its CI pushes `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>` and creates the GitHub release.
+The file `VERSION` is the release in work (bumped by hand after a release, CONVENTIONS.md#versions). The `publish` job of CI pushes the image of every merge into `develop` after all the checks passed: `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>-develop-latest`, the newest commit of `develop` and the only image of `develop` kept (its label `org.opencontainers.image.version` is `<VERSION>-develop-<sha>`, 7 characters of the commit; the earlier ones are deleted). Each platform is built on a runner of its own (arm64 on an arm64 runner) and pushed by digest, with the cache of GitHub Actions (`PUSH_OUTPUT` and `PUSH_CACHE` of `make push`), then the job merges them into the image. A release is the tag `<VERSION>` of a merge of `develop` into `main` (CONVENTIONS.md#versions): its CI pushes `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>` and creates the GitHub release.
 
 ## Run
 
@@ -202,7 +202,7 @@ Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of
 - Exit code `1` asks for a restart: the device is not available (not found, or `ios info` times out: without its iOS version and type the device is not started) or its Developer Image is not mounted, e.g. its download failed (for up to `DEVICE_UNAVAILABLE_TIMEOUT` seconds in total each, the time is kept in `/tmp/zebrunner/device-unavailable-since` and `/tmp/zebrunner/image-mount-failing-since` and survives the restarts of the same container), the pair record was restored from its backup (see [Pair record backup](#pair-record-backup)), go-ncm or the tunnel is not ready, port forwarding or a relay is broken, the macOS host is not reachable over ssh, the simulator does not boot or WDA does not launch on it, a `wireless` device left netmuxd or does not answer while WDA can't run (see [Wireless: netmuxd](#wireless-netmuxd)), or WDA is not responding (also after a reboot of the device by `ALLOW_REBOOT`; with it WDA that fails to start 10 times in a row because of testmanagerd restarts the container until the reboot).
 - WDA start, port forwarding and the relays run in the background: their failure is passed to the entrypoint, which exits with the same code (checked while waiting for WDA and then every 33 seconds).
 - `docker stop` (`SIGTERM`) ends the entrypoint (PID 1 of the container) at once, also in a wait: it stops the background processes and exits with `0`; a long foreground command (e.g. the download of a Developer Image) ends first.
-- The image healthcheck requests `http://${WDA_HOST}:${WDA_PORT}/status` (GET, the newer WDA builds answer 404 to HEAD) and expects HTTP 200.
+- The image healthcheck requests `http://${WDA_HOST}:${WDA_PORT}/status` (GET, the newer WDA builds answer 404 to HEAD) and expects HTTP 200. It runs every 10 s during the start period of 120 s (`--start-interval`, Docker Engine 25+; an older engine checks every 60 s from the start), then every 60 s: docker does not act on `unhealthy`, and every check is a `docker exec` of ~60 ms of CPU, which adds up on a host with many devices.
 - Set `DEBUG=true` to keep the container alive for `DEBUG_TIMEOUT` seconds after the entrypoint exits, and `LOGGER_LEVEL=DEBUG` or `VERBOSE=true` for more output.
 
 ## Development

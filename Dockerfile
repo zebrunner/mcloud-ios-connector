@@ -159,5 +159,7 @@ LABEL org.opencontainers.image.title="Zebrunner MCloud iOS Connector" \
 
 ENTRYPOINT ["/opt/zebrunner/entrypoint.sh"]
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=120s --start-interval=10s --retries=3 \
+# every 10 s while the container starts, then every minute: docker does not act on unhealthy, and every check is a
+# docker exec of ~60 ms of CPU, which adds up on a host with many devices
+HEALTHCHECK --interval=60s --timeout=5s --start-period=120s --start-interval=10s --retries=3 \
     CMD ["sh", "-c", "curl -s -o /dev/null -w '%{http_code}' --max-time 4 \"http://${WDA_HOST}:${WDA_PORT}/status\" | grep -q 200 || exit 1"]
