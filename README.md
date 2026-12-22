@@ -217,7 +217,7 @@ Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of
 
 Every test script prints its checks and writes JUnit XML into `JUNIT_DIR` when it is set.
 
-The GitHub Actions workflow `.github/workflows/ci.yml` runs the same `lint`, `test` and `docker` jobs on pushes and pull requests to `develop`, `main` and `master`.
+The GitHub Actions workflow `.github/workflows/ci.yml` runs the same `lint`, `test` and `docker` jobs on pushes and pull requests to `develop`, `main` and `master`. The jobs of the tests (`tests` and `docker`) skip their steps on the code that passed them before, e.g. after a change of the documentation only (README.md#the-tested-trees of mcloud-conventions).
 
 Dependabot (`.github/dependabot.yml`) opens weekly pull requests for the GitHub Actions and the images of the `Dockerfile`. The linters of `tests/requirements-lint.txt` are the shared ones of mcloud-conventions, updated there and synced; the Alpine packages, go-ios (with its patches), netmuxd and usbmuxd are updated by hand.
 
