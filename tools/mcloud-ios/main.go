@@ -3,6 +3,9 @@
 //	mcloud-ios wifi-connections <udid> [on|off]  shows or sets EnableWifiConnections of the device (lockdown over Wi-Fi)
 //	mcloud-ios add-network-device <udid> <ip>     adds a network device to netmuxd (the AddDevice request), fails
 //	                                              when netmuxd did not add it
+//	mcloud-ios devmode <udid> [arm|enable]        shows DeveloperModeStatus of the device (lockdown of AMFI) after
+//	                                              the request of AMFI, if any: arm (the device restarts), enable
+//	                                              (after the restart of arm)
 //
 // The usbmuxd address is read from USBMUXD_SOCKET_ADDRESS like go-ios does, /var/run/usbmuxd by default.
 package main
@@ -14,12 +17,15 @@ import (
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/amfi"
 	"howett.net/plist"
 )
 
 const (
 	wirelessDomain = "com.apple.mobile.wireless_lockdown"
 	wifiKey        = "EnableWifiConnections"
+	amfiDomain     = "com.apple.security.mac.amfi"
+	devModeKey     = "DeveloperModeStatus"
 )
 
 // muxTimeout limits a request to usbmuxd and its reply: a silent netmuxd must not block the entrypoint
@@ -42,6 +48,12 @@ func main() {
 			usage()
 		}
 		err = addNetworkDevice(os.Args[2], os.Args[3])
+	case "devmode":
+		action := ""
+		if len(os.Args) > 3 {
+			action = os.Args[3]
+		}
+		err = devMode(os.Args[2], action)
 	default:
 		usage()
 	}
@@ -54,6 +66,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: mcloud-ios wifi-connections <udid> [on|off]")
 	fmt.Fprintln(os.Stderr, "       mcloud-ios add-network-device <udid> <ip>")
+	fmt.Fprintln(os.Stderr, "       mcloud-ios devmode <udid> [arm|enable]")
 	os.Exit(2)
 }
 
@@ -149,4 +162,56 @@ func plistInt(value interface{}) (int64, bool) {
 		return int64(number), true
 	}
 	return 0, false
+}
+
+// devMode prints DeveloperModeStatus of the device after the request of AMFI of the action, if any: arm (action 1, the
+// device restarts, a device with a passcode refuses it) or enable (action 2 after the restart of arm: it answers the
+// question of Developer Mode a person answers at the device otherwise). The status comes from lockdown, not from the
+// image mounter `ios devmode` of go-ios asks (a device just supervised may refuse it), and go-ios sends enable only
+// within a minute after its own arm
+func devMode(udid string, action string) error {
+	if err := checkDevModeAction(action); err != nil {
+		return err
+	}
+	device, err := ios.GetDevice(udid)
+	if err != nil {
+		return err
+	}
+	if action != "" {
+		conn, err := amfi.New(device)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if action == "arm" {
+			if err := conn.EnableDevMode(); err != nil {
+				return err
+			}
+			fmt.Println("armed: the device restarts")
+			return nil
+		}
+		if err := conn.EnableDevModePostRestart(); err != nil {
+			return err
+		}
+	}
+	lockdown, err := ios.ConnectLockdownWithSession(device)
+	if err != nil {
+		return err
+	}
+	defer lockdown.Close()
+	value, err := lockdown.GetValueForDomain(devModeKey, amfiDomain)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s=%v\n", devModeKey, value)
+	return nil
+}
+
+// checkDevModeAction refuses an action of devmode other than arm and enable before the device is asked
+func checkDevModeAction(action string) error {
+	switch action {
+	case "", "arm", "enable":
+		return nil
+	}
+	return fmt.Errorf("the action must be arm or enable, but it is '%s'", action)
 }
