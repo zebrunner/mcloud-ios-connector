@@ -539,7 +539,7 @@ check "available device removes the record" "false" "$([[ -e "$marker" ]] && ech
 check_contains "available device is not stopped by the old record" "Developer Image mounted successfully." "$OUT"
 
 scenario
-FAKE_DEVICE=timeout
+FAKE_DEVICE="timeout"
 echo $(($(date +%s) - 700)) > "$marker"
 run_entrypoint
 check "timed out device keeps the record" "true" "$([[ -e "$marker" ]] && echo true || echo false)"
@@ -568,7 +568,7 @@ check_contains "device is available after the retries" "Device '00008030-TEST' i
 check_contains "the startup goes on after the retries" "Developer Image mounted successfully." "$OUT"
 
 scenario
-FAKE_DEVICE=timeout
+FAKE_DEVICE="timeout"
 run_entrypoint
 check_contains "timed out response is a warning" "Device reboot is recommended!" "$OUT"
 check "timed out device is polled 10 times" "10" "$(cat "${WORK}/info.n")"
