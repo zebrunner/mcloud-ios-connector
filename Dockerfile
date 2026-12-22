@@ -134,9 +134,9 @@ RUN mkdir -p /tmp/log /tmp/zebrunner /opt/zebrunner/devimages && \
     # All the packages are in the main and community repositories of the pinned release, so no edge/testing is needed;
     # busybox-extras needs the busybox of its release: busybox, busybox-binsh and ssl_client of the base image are upgraded
     apk add --no-cache \
-        bash=5.3.9-r2 nano=9.3-r0 jq=1.8.2-r0 curl=8.23.0-r0 socat=1.8.1.3-r1 libc6-compat=1.1.0-r5 \
-        busybox=1.38.0-r9 busybox-binsh=1.38.0-r9 ssl_client=1.38.0-r9 \
-        busybox-extras=1.38.0-r9 libimobiledevice-glue=1.3.2-r0 libusb=1.0.30-r0 libimobiledevice=1.4.0-r0 \
+        bash=5.3.9-r2 nano=9.4-r0 jq=1.8.2-r0 curl=8.24.0-r0 socat=1.8.1.3-r1 libc6-compat=1.1.0-r5 \
+        busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 \
+        busybox-extras=1.38.0-r13 libimobiledevice-glue=1.3.2-r0 libusb=1.0.30-r0 libimobiledevice=1.4.0-r0 \
         net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.6_p2-r0 iptables=1.8.13-r0 && \
     update-ca-certificates
 
