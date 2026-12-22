@@ -92,3 +92,12 @@ func TestAddNetworkDeviceTimesOutOnASilentNetmuxd(t *testing.T) {
 		t.Fatal("addNetworkDevice still waits for the reply of a silent netmuxd")
 	}
 }
+
+func TestDevModeRefusesAnUnknownAction(t *testing.T) {
+	// no usbmuxd: the action is checked before the device is asked
+	t.Setenv("USBMUXD_SOCKET_ADDRESS", "127.0.0.1:1")
+	err := devMode("00008030-TEST", "disable")
+	if err == nil || !strings.Contains(err.Error(), "the action must be arm or enable, but it is 'disable'") {
+		t.Fatalf("devMode: %v", err)
+	}
+}
