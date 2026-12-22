@@ -13,8 +13,8 @@ The certificate `certs/apple-root-ca.crt` (Apple Root CA) is added to the CA bun
 ## Build
 
 ```bash
-make build VERSION=2.0.3   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.0.3 in the local docker
-make push VERSION=2.0.3    # built by docker buildx and pushed: docker login public.ecr.aws first
+make build VERSION=2.1   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.1 in the local docker
+make push VERSION=2.1    # built by docker buildx and pushed: docker login public.ecr.aws first
 ```
 
 `make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the
@@ -167,6 +167,10 @@ The developer services of a device (WDA, the apps, the screenshots) need its Dev
 
 Without `DDI_DIR`, without the image of the device (e.g. tvOS before 17) or when its mount fails, the connector runs `ios image auto` as before (not with `DDI_DOWNLOAD=false`: then the image is not mounted, the log says `DDI_DOWNLOAD=false`): go-ios downloads the image into the `/opt/zebrunner/devimages/` cache (before 17 from a GitHub repository of its catalog, 17+ the image of Xcode 15.4 from `deviceboxhq.com`) and mounts it. The log tells the source of the mounted image (`Developer Image source:`). go-ios mounts the personalized images with the image mounter only, the devices newer than the `BuildManifest.plist` of the image (which need its Cryptex variant) are not supported by either source.
 
+## Developer Mode
+
+The developer services of a device need its Developer Mode (iOS 16+). `mcloud-ios devmode <udid> [arm|enable]` prints `DeveloperModeStatus=true` or `false` of the device from lockdown (AMFI), after the request of AMFI of the action: `arm` arms a device without a passcode, which restarts (it prints `armed: the device restarts`), `enable` after that restart turns Developer Mode on without the question a person answers at the device otherwise. `mdm supervise` of mcloud-agent uses it: `ios devmode` of go-ios asks the image mounter for the status, which a device just supervised may refuse below iOS 27, and sends the enable only within a minute after its own arm.
+
 ## Wireless: netmuxd
 
 netmuxd drops a network device when its heartbeat fails (Wi-Fi drops, the device sleeps, reboots or leaves the network) and does not add it again when it is back. For a `wireless` device with the netmuxd of the container (Linux, no `USBMUXD_SOCKET_ADDRESS`) the connector adds it again itself:
@@ -212,12 +216,12 @@ Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of
 | Target | What it checks |
 | --- | --- |
 | `make lint` | `tests/lint.sh`: yamllint, actionlint, hadolint, pymarkdown, `bash -n`, ShellCheck and shfmt (style of `.editorconfig`), every env var of the `Dockerfile` documented in this README, gofmt and go vet of `tools/mcloud-ios` (when Go is installed), the text file checks of CONVENTIONS.md. The tools are installed into `.venv` from `tests/requirements-lint.txt`; hadolint comes from `brew install hadolint` on macOS. |
-| `make test` | The static checks of the repository (`tests/repo_test.sh`: the pins of the `Dockerfile`, the Dependabot configuration) and the tests of `util/logger.sh`, `util/debug.sh` and `entrypoint.sh`: configuration validation, usbmuxd, device polling, Developer Image (the images of `DDI_DIR` and the download), WDA installation, start and port forwarding with their recovery and retry limits, Linux iOS 17+ (go-ncm, tunnel), the userspace tunnel of macOS, WDA health checks, the connections (`wireless` with netmuxd, `proxy`, `ios-sim` over ssh), the peer filter, `SIGTERM`, the `DEBUG` and `VERBOSE` modes. The tools are stubs (`ios`, `nc`, `socat`, `curl`, `ssh`, `netmuxd`, `iptables`, `getent`, ...), so no docker and no iOS device are needed, but bash 4+ and jq are (on macOS `brew install bash`). `tests/helper_test.sh`: `go test` of `tools/mcloud-ios` with a fake usbmuxd (the replies of netmuxd, added or not, and its timeout), skipped without Go. |
+| `make test` | The static checks of the repository (`tests/repo_test.sh`: the pins of the `Dockerfile`, the Dependabot configuration) and the tests of `util/logger.sh`, `util/debug.sh` and `entrypoint.sh`: configuration validation, usbmuxd, device polling, Developer Image (the images of `DDI_DIR` and the download), WDA installation, start and port forwarding with their recovery and retry limits, Linux iOS 17+ (go-ncm, tunnel), the userspace tunnel of macOS, WDA health checks, the connections (`wireless` with netmuxd, `proxy`, `ios-sim` over ssh), the peer filter, `SIGTERM`, the `DEBUG` and `VERBOSE` modes. The tools are stubs (`ios`, `nc`, `socat`, `curl`, `ssh`, `netmuxd`, `iptables`, `getent`, ...), so no docker and no iOS device are needed, but bash 4+ and jq are (on macOS `brew install bash`). `tests/helper_test.sh`: `go test` of `tools/mcloud-ios` with a fake usbmuxd (the replies of netmuxd, added or not, and its timeout; the actions of `devmode`), skipped without Go. |
 | `make docker` | `tests/image_test.sh`: builds the image (`PLATFORM`: `linux/amd64` by default or `linux/arm64`, `IMAGE` overrides its tag, `REBUILD=true` rebuilds it), checks its contents, the installed versions of the pinned packages, configuration, configuration validation, the entrypoint startup without a device, `docker stop` and the peer filter of the image (iptables with `NET_ADMIN`). |
 
 Every test script prints its checks and writes JUnit XML into `JUNIT_DIR` when it is set.
 
-The GitHub Actions workflow `.github/workflows/ci.yml` runs the same `lint`, `test` and `docker` jobs on pushes and pull requests to `develop`, `main` and `master`.
+The GitHub Actions workflow `.github/workflows/ci.yml` runs the same `lint`, `test` and `docker` jobs on pushes and pull requests to `develop`, `main` and `master`. The jobs of the tests (`tests` and `docker`) skip their steps on the code that passed them before, e.g. after a change of the documentation only (the patterns of `.github/tested-tree-ignore`, README.md#the-tested-trees of mcloud-conventions).
 
 Dependabot (`.github/dependabot.yml`) opens weekly pull requests for the GitHub Actions and the images of the `Dockerfile`. The linters of `tests/requirements-lint.txt` are the shared ones of mcloud-conventions, updated there and synced; the Alpine packages, go-ios (with its patches), netmuxd and usbmuxd are updated by hand.
 
