@@ -46,13 +46,23 @@ for file in /opt/zebrunner/entrypoint.sh /opt/zebrunner/util/logger.sh /opt/zebr
     fail "${file} is executable" "not executable" "$(in_image ls -l "$file")"
   fi
 done
-for tool in bash curl jq nc pkill socat usbmuxd ssh netmuxd mcloud-ios cmp; do
+for tool in bash curl jq nc pkill socat usbmuxd ssh netmuxd mcloud-ios cmp ss; do
   if in_image sh -c "command -v ${tool}" > /dev/null; then
     pass "${tool} is installed"
   else
     fail "${tool} is installed" "${tool} is missing" ""
   fi
 done
+# wdaBusyRequest of entrypoint.sh: the options and the filter of ss, the local and the peer address in the columns 3-4
+# (an IPv6 listener shows the IPv4 addresses as [::ffff:127.0.0.1])
+ssOut="$(in_image sh -c 'socat TCP-LISTEN:8100,reuseaddr SYSTEM:"sleep 5" & sleep 1
+  sleep 5 | socat - TCP:127.0.0.1:8100 & sleep 1
+  ss -HtinO state established "( sport = :8100 )"; echo "--- ss -tan"; ss -tan')"
+if grep -qE '^0 +0 +(\[::ffff:)?127\.0\.0\.1\]?:8100 +(\[::ffff:)?127\.0\.0\.1\]?:[0-9]+ ' <<< "$ssOut"; then
+  pass "ss lists the connections of the WDA port (wdaBusyRequest)"
+else
+  fail "ss lists the connections of the WDA port (wdaBusyRequest)" "no connection of port 8100" "$ssOut"
+fi
 # the backup of the pair record (entrypoint.sh): a copy of mode 600 in a folder of mode 700, the date of the backup
 check "the backup of the pair record is a secret" "700 600" \
   "$(in_image sh -c 'umask 077 && mkdir -p /tmp/backup && echo r > /tmp/r && cp /tmp/r /tmp/backup/r && stat -c %a /tmp/backup /tmp/backup/r | tr "\n" " " | sed "s/ $//"')"

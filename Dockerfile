@@ -2,7 +2,7 @@
 # HOST_SSH_KEY is the path of the mounted ssh key of the macOS host, not a secret itself
 # The helper of the connector (tools/mcloud-ios): the lockdown and usbmuxd requests the go-ios CLI does not have.
 # The stage runs on the platform of the builder, the binary is static (no cgo) for the target platform (amd64 or arm64)
-FROM --platform=${BUILDPLATFORM} golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS helper
+FROM --platform=${BUILDPLATFORM} golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS helper
 
 ARG TARGETARCH
 WORKDIR /src
@@ -26,7 +26,7 @@ RUN apk add --no-cache \
 
 # usbmuxd: the usbmuxd of the USB devices, the commit 2efa75a of libimobiledevice/usbmuxd (1.1.1-71-g2efa75a: the release
 # 1.1.1 of 2020 misses the support of the recent iOS versions), built against the libimobiledevice libraries of the image
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS usbmuxd
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS usbmuxd
 
 WORKDIR /src
 RUN apk add --no-cache \
@@ -46,7 +46,7 @@ RUN apk add --no-cache \
 
 # go-ios: the sources of the release with the patches of patches/go-ios (see README.md#go-ios-patches), go.sum pins the
 # modules; the CLI is static (no cgo) for the target platform, its version tells the patched build
-FROM --platform=${BUILDPLATFORM} golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS goios
+FROM --platform=${BUILDPLATFORM} golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS goios
 
 ARG TARGETARCH
 WORKDIR /src
@@ -64,15 +64,15 @@ RUN apk add --no-cache \
 
 # go-ncm: the CDC-NCM network driver of go-ios (cmd/cdc-ncm) for the USB devices of iOS 17+, from the patched sources of
 # the go-ios stage; cgo for libusb
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS ncm
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS ncm
 
 WORKDIR /src
 COPY --from=goios /src/ ./
 RUN apk add --no-cache \
-        build-base=0.5-r4 pkgconf=2.5.1-r0 libusb-dev=1.0.30-r0 && \
+        build-base=0.5-r4 pkgconf=3.0.11-r0 libusb-dev=1.0.30-r0 && \
     env CGO_ENABLED=1 GOTOOLCHAIN=local go build -trimpath -ldflags="-s -w" -o /out/go-ncm ./cmd/cdc-ncm
 
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 ENV DEVICE_UDID="" \
     DEVICE_CONNECTION=usb \
@@ -98,6 +98,8 @@ ENV DEVICE_UDID="" \
     # the address WDA listens on: auto (the loopback of the device for usb), all or an IP address
     WDA_BIND_ADDRESS=auto \
     WDA_WAIT_TIMEOUT=30 \
+    # how long a request of a client may keep WDA busy before the holder counts its unanswered status again
+    WDA_BUSY_TIMEOUT=300 \
     # a reboot of the device when WDA can't start because testmanagerd of the device does not answer
     ALLOW_REBOOT=false \
     WDA_FAILURES_BEFORE_REBOOT=3 \
@@ -130,14 +132,16 @@ WORKDIR /opt/zebrunner/
 COPY certs/ /usr/local/share/ca-certificates/
 
 RUN mkdir -p /tmp/log /tmp/zebrunner /opt/zebrunner/devimages && \
-    # busybox-extras include (unzip, wget, iputils-ping (ping), nc) packages; iptables: the peer filter (util/peerfilter.sh)
+    # busybox-extras include (unzip, wget, iputils-ping (ping), nc) packages; iptables: the peer filter (util/peerfilter.sh);
+    # iproute2-ss: the requests that keep WDA busy (wdaBusyRequest of entrypoint.sh)
     # All the packages are in the main and community repositories of the pinned release, so no edge/testing is needed;
     # busybox-extras needs the busybox of its release: busybox, busybox-binsh and ssl_client of the base image are upgraded
     apk add --no-cache \
         bash=5.3.9-r2 nano=9.4-r0 jq=1.8.2-r0 curl=8.24.0-r0 socat=1.8.1.3-r1 libc6-compat=1.1.0-r5 \
         busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 \
         busybox-extras=1.38.0-r13 libimobiledevice-glue=1.3.2-r0 libusb=1.0.30-r0 libimobiledevice=1.4.0-r0 \
-        net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.6_p2-r0 iptables=1.8.13-r0 && \
+        net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.6_p2-r0 iptables=1.8.13-r0 \
+        iproute2-ss=7.3.0-r0 && \
     update-ca-certificates
 
 COPY --from=goios /out/ios /usr/local/bin/

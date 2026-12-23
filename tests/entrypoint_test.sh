@@ -116,6 +116,14 @@ stub curl 'case "$*" in
     if [[ "$n" -ge "$FAKE_WDA_AFTER" ]]; then echo 200; else echo 000; fi ;;
 esac
 exit 0'
+# ss: the connections of the WDA port, FAKE_SS (the lines of 'ss -HtinO') for the first FAKE_SS_TIMES calls
+# the stub body is expanded when the stub runs
+# shellcheck disable=SC2016
+stub ss '(IFS="|"; echo "ss|$*") >> "$FAKE_WORK/calls.log"
+n=$(cat "$FAKE_WORK/ss.n" 2> /dev/null || echo 0)
+echo $((n + 1)) > "$FAKE_WORK/ss.n"
+[[ "$n" -lt "${FAKE_SS_TIMES:-0}" ]] && printf "%s\n" "$FAKE_SS"
+exit 0'
 # pgrep: a process is missing on the first check of its pattern and running on the next ones,
 # FAKE_PGREP=never: always missing, FAKE_PGREP=runwda: ios runwda is missing until it keeps running (FAKE_RUNWDA=late)
 # the stub body is expanded when the stub runs
@@ -290,7 +298,7 @@ scenario() {
   rm -rf "${WORK}/lockdown"
   unset DEBUG VERBOSE TEST_RUNNER_BUNDLE_ID XCTEST_CONFIG DEVICE_WDA_PORT DEVICE_MJPEG_PORT
   unset ALLOW_REBOOT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL WDA_BIND_ADDRESS REBOOT_CONFIRM_TIMEOUT
-  unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES DDI_DOWNLOAD SHARE_WDA_LOG
+  unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES DDI_DOWNLOAD SHARE_WDA_LOG WDA_BUSY_TIMEOUT FAKE_SS FAKE_SS_TIMES
   rm -f "${WORK}/peers"
   export FAKE_PASSCODE=0
 }
@@ -989,6 +997,49 @@ check "restored WDA resets the broken counter" "5" "$(count 'Wda status is BROKE
 check "the holder reports the restored WDA" "2" "$(count 'Wda status is OK!' "$OUT")"
 check "restored WDA still ends with 1" "1" "$STATUS"
 
+# ss_line <peer> <timers>: a connection of the WDA port as 'ss -HtinO' lists it; its request waits for the answer of
+# WDA when it received data after the last data it sent (lastrcv < lastsnd)
+ss_line() {
+  echo "0      0      172.18.0.5:8100 $1 cubic wscale:7,7 rto:204 send 52.4Gbps $2 pacing_rate 104Gbps busy:12ms"
+}
+
+scenario
+FAKE_SS="$(ss_line 172.18.0.6:40112 'lastsnd:120000 lastrcv:91000 lastack:91000')"
+export FAKE_SS FAKE_SS_TIMES=2
+run_entrypoint
+check "a check while a request waits for WDA is not counted" "2" "$(count 'Wda status is BUSY' "$OUT")"
+check_contains "busy WDA is reported with the request" \
+  "Wda status is BUSY: a request of 172.18.0.6:40112 waits for its answer for 91 s (WDA_BUSY_TIMEOUT=300)." "$OUT"
+check "WDA that stops answering after its request is still broken 4 times" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
+check "WDA that stops answering after its request ends with 1" "1" "$STATUS"
+check "ss lists the established connections of WDA_PORT" "-HtinO|state|established|( sport = :8100 )" \
+  "$(calls ss | head -1)"
+
+scenario
+FAKE_SS="$(ss_line 172.18.0.6:40112 'lastsnd:60000 lastrcv:7000')
+$(ss_line 172.18.0.7:40200 'lastsnd:60000 lastrcv:40000')
+$(ss_line 172.18.0.6:40114 'lastsnd:1000 lastrcv:90000')"
+export FAKE_SS FAKE_SS_TIMES=1
+run_entrypoint
+check_contains "the oldest waiting request is reported" "a request of 172.18.0.7:40200 waits for its answer for 40 s" "$OUT"
+
+for case in "an idle connection|lastsnd:1000 lastrcv:60000" "a request younger than the check|lastsnd:60000 lastrcv:2000" \
+  "a request of WDA_BUSY_TIMEOUT|lastsnd:400000 lastrcv:300000" "a connection that sends its answer|lastrcv:60000"; do
+  scenario
+  FAKE_SS="$(ss_line 172.18.0.6:40112 "${case#*|}")"
+  export FAKE_SS FAKE_SS_TIMES=1000
+  run_entrypoint
+  check "${case%%|*} does not keep WDA busy" "0" "$(count 'Wda status is BUSY' "$OUT")"
+  check "${case%%|*}: WDA is broken 4 times" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
+done
+
+scenario
+FAKE_SS="$(ss_line 172.18.0.6:40112 'lastsnd:120000 lastrcv:91000')"
+export FAKE_SS FAKE_SS_TIMES=1000 WDA_BUSY_TIMEOUT=0
+run_entrypoint
+check "WDA_BUSY_TIMEOUT=0 does not ask ss" "" "$(calls ss)"
+check "WDA_BUSY_TIMEOUT=0: every unanswered status counts" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
+
 section "Linux, WDA start"
 scenario
 HOST_OS=LINUX
@@ -1407,7 +1458,7 @@ scenario
 export ALLOW_REBOOT=TRUE
 run_entrypoint
 check_not_contains "ALLOW_REBOOT is case-insensitive" "ALLOW_REBOOT must be" "$OUT"
-for var in WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL REBOOT_CONFIRM_TIMEOUT; do
+for var in WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL REBOOT_CONFIRM_TIMEOUT WDA_BUSY_TIMEOUT; do
   scenario
   export "${var}=abc"
   run_entrypoint
