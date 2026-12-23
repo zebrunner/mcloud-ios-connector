@@ -2,7 +2,7 @@
 # HOST_SSH_KEY is the path of the mounted ssh key of the macOS host, not a secret itself
 # The helper of the connector (tools/mcloud-ios): the lockdown and usbmuxd requests the go-ios CLI does not have.
 # The stage runs on the platform of the builder, the binary is static (no cgo) for the target platform (amd64 or arm64)
-FROM --platform=${BUILDPLATFORM} golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS helper
+FROM --platform=${BUILDPLATFORM} golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS helper
 
 ARG TARGETARCH
 WORKDIR /src
@@ -26,7 +26,7 @@ RUN apk add --no-cache \
 
 # usbmuxd: the usbmuxd of the USB devices, the commit 2efa75a of libimobiledevice/usbmuxd (1.1.1-71-g2efa75a: the release
 # 1.1.1 of 2020 misses the support of the recent iOS versions), built against the libimobiledevice libraries of the image
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS usbmuxd
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS usbmuxd
 
 WORKDIR /src
 RUN apk add --no-cache \
@@ -46,7 +46,7 @@ RUN apk add --no-cache \
 
 # go-ios: the sources of the release with the patches of patches/go-ios (see README.md#go-ios-patches), go.sum pins the
 # modules; the CLI is static (no cgo) for the target platform, its version tells the patched build
-FROM --platform=${BUILDPLATFORM} golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS goios
+FROM --platform=${BUILDPLATFORM} golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS goios
 
 ARG TARGETARCH
 WORKDIR /src
@@ -64,15 +64,15 @@ RUN apk add --no-cache \
 
 # go-ncm: the CDC-NCM network driver of go-ios (cmd/cdc-ncm) for the USB devices of iOS 17+, from the patched sources of
 # the go-ios stage; cgo for libusb
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS ncm
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS ncm
 
 WORKDIR /src
 COPY --from=goios /src/ ./
 RUN apk add --no-cache \
-        build-base=0.5-r4 pkgconf=2.5.1-r0 libusb-dev=1.0.30-r0 && \
+        build-base=0.5-r4 pkgconf=3.0.11-r0 libusb-dev=1.0.30-r0 && \
     env CGO_ENABLED=1 GOTOOLCHAIN=local go build -trimpath -ldflags="-s -w" -o /out/go-ncm ./cmd/cdc-ncm
 
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 ENV DEVICE_UDID="" \
     DEVICE_CONNECTION=usb \
