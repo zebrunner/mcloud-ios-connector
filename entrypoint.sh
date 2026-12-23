@@ -61,6 +61,9 @@ WDA_FAILURES_BEFORE_REBOOT="${WDA_FAILURES_BEFORE_REBOOT:-3}"
 REBOOT_INTERVAL="${REBOOT_INTERVAL:-21600}"
 # How long in seconds the device has to show its reboot after 'ios reboot' (see rebootDevice)
 REBOOT_CONFIRM_TIMEOUT="${REBOOT_CONFIRM_TIMEOUT:-30}"
+# How long in seconds a request of a client may keep WDA busy (it does not answer its status then) before the holder
+# counts the unanswered status again (see wdaBusyRequest); 0: every unanswered status counts
+WDA_BUSY_TIMEOUT="${WDA_BUSY_TIMEOUT:-300}"
 # The address WebDriverAgent listens on (USE_IP of WDA): auto (by the connection), all (every interface) or an IP
 # address of the device (of the macOS host for a simulator), see the WebDriverAgent address section
 WDA_BIND_ADDRESS="${WDA_BIND_ADDRESS:-auto}"
@@ -113,7 +116,7 @@ if [[ "$DEVICE_CONNECTION" == "ios-sim" ]]; then
   fi
 fi
 numericVars=(POLLING_SEC USBMUXD_PORT WDA_PORT MJPEG_PORT WDA_WAIT_TIMEOUT DEVICE_UNAVAILABLE_TIMEOUT DEVICE_WDA_PORT
-  DEVICE_MJPEG_PORT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL REBOOT_CONFIRM_TIMEOUT)
+  DEVICE_MJPEG_PORT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL REBOOT_CONFIRM_TIMEOUT WDA_BUSY_TIMEOUT)
 if [[ "$DEVICE_CONNECTION" == "ios-sim" ]]; then
   numericVars+=(HOST_SSH_PORT HOST_SSH_PROXY_PORT)
 fi
@@ -235,9 +238,40 @@ exitWithinBudget() {
   exit 1
 }
 
+# the seconds a check waits for the status of WDA
+wdaStatusTimeout=5
+
 # isWdaUp: WebDriverAgent answers its status on WDA_HOST:WDA_PORT (GET: the newer WDA builds answer 404 to HEAD)
 isWdaUp() {
-  curl -s -o /dev/null -w "%{http_code}" --max-time 5 "http://${WDA_HOST}:${WDA_PORT}/status" | grep -q '^200$'
+  curl -s -o /dev/null -w "%{http_code}" --max-time "$wdaStatusTimeout" "http://${WDA_HOST}:${WDA_PORT}/status" |
+    grep -q '^200$'
+}
+
+# wdaBusyRequest: WebDriverAgent runs one request at a time, so it does not answer its status while it runs a long
+# command of a client (a 'GET /source' of a big screen, typing on an old iOS). Prints '<seconds> <peer>' of the oldest
+# request to WDA_PORT that waits for its answer (its connection received data after the last data it sent): older
+# than the check of the status (so not the healthcheck of the image) and younger than WDA_BUSY_TIMEOUT; fails without one
+wdaBusyRequest() {
+  [[ "$WDA_BUSY_TIMEOUT" -gt 0 ]] || return 1
+  # lastsnd and lastrcv: the milliseconds since the last data sent and received, ss omits the ones that are 0
+  ss -HtinO state established "( sport = :${WDA_PORT} )" 2> /dev/null |
+    awk -v min="$((wdaStatusTimeout * 1000))" -v max="$((WDA_BUSY_TIMEOUT * 1000))" '
+      {
+        sent = 0
+        received = 0
+        for (i = 5; i <= NF; i++) {
+          if ($i ~ /^lastsnd:/) sent = substr($i, 9) + 0
+          if ($i ~ /^lastrcv:/) received = substr($i, 9) + 0
+        }
+        if (received < sent && received >= min && received < max && received > age) {
+          age = received
+          peer = $4
+        }
+      }
+      END {
+        if (!age) exit 1
+        printf "%d %s\n", age / 1000, peer
+      }'
 }
 
 #### WDA can't start: testmanagerd of the device does not answer
@@ -468,9 +502,10 @@ waitForWda() {
 }
 
 # holdWda: the entrypoint holder, WebDriverAgent is checked every 33 seconds, a restart is asked when it does not
-# answer 4 times in a row
+# answer 4 times in a row; a check while WDA runs a request of a client (wdaBusyRequest) is not counted
 holdWda() {
   declare -i wdaCount=0
+  local busy
   while :; do
     pause 33
     exitOnBackgroundFailure
@@ -481,6 +516,8 @@ holdWda() {
     if isWdaUp; then
       logger "Wda status is OK!"
       wdaCount=0
+    elif busy="$(wdaBusyRequest)"; then
+      logger "Wda status is BUSY: a request of ${busy#* } waits for its answer for ${busy%% *} s (WDA_BUSY_TIMEOUT=${WDA_BUSY_TIMEOUT})."
     else
       logger "Wda status is BROKEN!"
       if [[ $wdaCount -ge 3 ]]; then
