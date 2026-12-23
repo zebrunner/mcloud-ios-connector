@@ -4,7 +4,7 @@ The Zebrunner MCloud iOS Connector is a lightweight Docker image that exposes an
 
 ## Image contents
 
-The image is based on Alpine and is built for `linux/amd64` and `linux/arm64` (it contains [go-ios](https://github.com/danielpaulus/go-ios) 1.3.2 built from its sources with the patches of `patches/go-ios` (`ios --version`: `1.3.2-zebrunner`, see [go-ios patches](#go-ios-patches)), the build of [netmuxd](https://github.com/jkcoxson/netmuxd) 0.4.3 built for musl and of the `mcloud-ios` helper of `tools/mcloud-ios`). The image build also builds `usbmuxd` from the commit `2efa75a` of [libimobiledevice/usbmuxd](https://github.com/libimobiledevice/usbmuxd) (`1.1.1-71-g2efa75a`, the release 1.1.1 misses the recent iOS versions) and `go-ncm` from `cmd/cdc-ncm` of the same patched go-ios sources, all from archives with a sha256 checksum.
+The image is based on Alpine 3.25 and is built for `linux/amd64` and `linux/arm64` (it contains [go-ios](https://github.com/danielpaulus/go-ios) 1.3.2 built from its sources with the patches of `patches/go-ios` (`ios --version`: `1.3.2-zebrunner`, see [go-ios patches](#go-ios-patches)), the build of [netmuxd](https://github.com/jkcoxson/netmuxd) 0.4.3 built for musl and of the `mcloud-ios` helper of `tools/mcloud-ios`: the lockdown and usbmuxd requests go-ios has no command of, `wifi-connections` (see [Connections](#connections)), `add-network-device` (see [Wireless: netmuxd](#wireless-netmuxd)) and `devmode` (see [Developer Mode](#developer-mode))). The image build also builds `usbmuxd` from the commit `2efa75a` of [libimobiledevice/usbmuxd](https://github.com/libimobiledevice/usbmuxd) (`1.1.1-71-g2efa75a`, the release 1.1.1 misses the recent iOS versions) and `go-ncm` from `cmd/cdc-ncm` of the same patched go-ios sources, all from archives with a sha256 checksum.
 
 Everything the image build downloads is pinned: the base and the build images by version and digest, the Alpine packages by version (all of them are in the `main` and `community` repositories of the pinned release, no `edge/testing`), the go-ios, netmuxd and usbmuxd sources by their SHA-256, the Go modules of the helper by `go.sum` and the crates of netmuxd by its `Cargo.lock`. Alpine drops the old revisions of a package from its release repositories, so a failing `apk add` after a security update means the pinned versions in the `Dockerfile` need a bump (the installed ones are checked by `make docker`).
 
@@ -17,42 +17,39 @@ make build VERSION=2.2   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.2 in 
 make push VERSION=2.2    # built by docker buildx and pushed: docker login public.ecr.aws first
 ```
 
-`make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the
-`org.opencontainers.image.version` label (`dev` by default, required by `push`). `make push` uses the buildx builder
-`mcloud` (docker-container driver), which it creates once; another platform than the one of the machine needs QEMU
-(`docker run --privileged --rm tonistiigi/binfmt --install all`).
+`make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the `org.opencontainers.image.version` label (`dev` by default, required by `push`). `make push` uses the buildx builder `mcloud` (docker-container driver), which it creates once; another platform than the one of the machine needs QEMU (`docker run --privileged --rm tonistiigi/binfmt --install all`).
 
 The file `VERSION` is the release in work (bumped by hand after a release, CONVENTIONS.md#versions). The `publish` job of CI pushes the image of every merge into `develop` after all the checks passed: `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>-develop-latest`, the newest commit of `develop` and the only image of `develop` kept (its label `org.opencontainers.image.version` is `<VERSION>-develop-<sha>`, 7 characters of the commit; the earlier ones are deleted). Each platform is built on a runner of its own (arm64 on an arm64 runner) and pushed by digest, with the cache of GitHub Actions (`PUSH_OUTPUT` and `PUSH_CACHE` of `make push`), then the job merges them into the image. A release is the tag `<VERSION>` of a merge of `develop` into `main` (CONVENTIONS.md#versions): its CI pushes `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>` and creates the GitHub release.
 
 ## Run
 
-mcloud-agent creates the container (`roles/common/files/zebrunner-farm`, `device-<name>-<udid>-connector`, where `<name>` is the name of the device in `mcloud-devices.txt`) on the docker network of the farm (`STF_DOCKER_NETWORK`); the STF and Appium containers of the device link to it as `connector`. A USB device of a Linux host:
+mcloud-agent creates the container (`roles/common/files/zebrunner-farm`, `device-<name>-<udid>-connector`, where `<name>` is the name of the device in `mcloud-devices.txt`) on the docker network of the device (`device-<name>-<udid>`; `STF_DOCKER_NETWORK` with `DEVICE_NETWORK_ISOLATION: false`, see [Docker network of mcloud-agent](https://github.com/zebrunner/mcloud-agent#docker-network)); the STF and Appium containers of the device link to it as `connector`. A USB device of a Linux host:
 
 ```bash
-docker run -d --name device-<name>-<udid>-connector --net infra --restart on-failure:<restarts> \
+docker run -d --name device-<name>-<udid>-connector --net device-<name>-<udid> --restart on-failure:<restarts> \
   --sysctl net.ipv6.conf.all.disable_ipv6=0 --cap-add NET_ADMIN --device /dev/net/tun \
   --device /dev/device-<name>-<udid>:/dev/bus/usb/<bus>/<device> \
-  -e HOST_OS=LINUX -e DEVICE_CONNECTION=usb -e DEVICE_UDID=<udid> \
+  -e HOST_OS=LINUX -e DEVICE_CONNECTION=usb -e DEVICE_UDID=<udid> -e CONNECTOR_PEERS=stf,appium \
   -e WDA_BUNDLEID=com.facebook.WebDriverAgentRunner.xctrunner -e WDA_FILE=/tmp/zebrunner/WebDriverAgent.ipa \
   -v /path/to/WebDriverAgent.ipa:/tmp/zebrunner/WebDriverAgent.ipa \
   -v devimages_cache:/opt/zebrunner/devimages \
   -v device-<name>-<udid>-lockdown:/var/lib/lockdown \
   -v device-<name>-<udid>:/tmp/log \
-  public.ecr.aws/zebrunner/mcloud-ios-connector:2.0
+  public.ecr.aws/zebrunner/mcloud-ios-connector:2.1
 ```
 
 - `--device /dev/device-<name>-<udid>:/dev/bus/usb/<bus>/<device>`: the USB device for the usbmuxd of the container, the symlink of the udev rule of mcloud-agent passed at the path of its bus (`usb` on Linux only).
-- `--cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv6.conf.all.disable_ipv6=0`: go-ncm and the kernel tunnel of iOS 17.0 - 17.4.0 (a network interface, a TUN device, IPv6); mcloud-agent passes them to every connector of a Linux host.
+- `--cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv6.conf.all.disable_ipv6=0`: go-ncm and the kernel tunnel of iOS 17.0 - 17.4.0 (a network interface, a TUN device, IPv6); mcloud-agent passes them to every connector of a Linux host. `NET_ADMIN` is also the one of the [peer filter](#peer-filter) of `CONNECTOR_PEERS`: the network aliases `stf` and `appium` of the other containers of the device.
 - `/var/lib/lockdown`: the pair records (a `wireless` device is paired over USB once, see [Connections](#connections)) and the identity of the tunnel, a volume of the device so they survive a new container. `backup/` keeps a copy of the pair record of a USB device, see [Pair record backup](#pair-record-backup).
 - `/opt/zebrunner/devimages`: the downloaded Developer Disk Images, one volume shared by the devices of the host.
 - `/tmp/log`: the logs (WDA, the tunnel), the volume of the device shared with its Appium and uploader containers.
 - `WDA_FILE`: the IPA of WDA, installed when the device has no WDA or its WDA was not installed from this file (its SHA-256 is kept in `/var/lib/lockdown/wda/<udid>.sha256`).
-- Other connections: `wireless` and `proxy` add `-e DEVICE_CONNECTION=<connection> -e DEVICE_ADDRESS=<address>` (no USB device). On macOS (`-e HOST_OS=DARWIN`) Docker has no USB: there is no `--device`, `--cap-add` and `--sysctl`, a USB or wireless device is reached over the usbmuxd of the host (`-e USBMUXD_SOCKET_ADDRESS=host.docker.internal:2222`, relayed by mcloud-agent); a simulator adds `-e DEVICE_CONNECTION=ios-sim -e HOST_SSH_USER=<user> -e DEVICE_WDA_PORT=<port> -v <agent>/ssh/id_ed25519:/opt/zebrunner/ssh/id_ed25519:ro` and its `WDA_FILE` is a simulator build.
+- Other connections: `wireless` and `proxy` add `-e DEVICE_CONNECTION=<connection> -e DEVICE_ADDRESS=<address>` (no USB device). On macOS (`-e HOST_OS=DARWIN`) Docker has no USB: there is no `--device` and `--sysctl` (`--cap-add NET_ADMIN` only for the peer filter), a USB or wireless device is reached over the usbmuxd of the host (`-e USBMUXD_SOCKET_ADDRESS=host.docker.internal:2222`, relayed by mcloud-agent); a simulator adds `-e DEVICE_CONNECTION=ios-sim -e HOST_SSH_USER=<user> -e DEVICE_WDA_PORT=<port> -v <agent>/ssh/id_ed25519:/opt/zebrunner/ssh/id_ed25519:ro` and its `WDA_FILE` is a simulator build.
 - No port is published: the other containers of the device reach usbmuxd (`USBMUXD_PORT`), WDA (`WDA_PORT`, `MJPEG_PORT`) and the shared tunnel on the docker network.
 
 ## Configuration
 
-Set these environment variables when starting the container. `DEVICE_UDID` is required. The entrypoint validates the configuration before anything is started, logs every invalid variable and exits with `0`: `DEVICE_UDID`, `HOST_OS`, `DEVICE_CONNECTION`, `DEVICE_ADDRESS` (required for `proxy`, and for `wireless` without `USBMUXD_SOCKET_ADDRESS`), the non-negative integers `POLLING_SEC`, `USBMUXD_PORT`, `WDA_PORT`, `MJPEG_PORT`, `WDA_WAIT_TIMEOUT`, `DEVICE_UNAVAILABLE_TIMEOUT`, `DEVICE_WDA_PORT`, `DEVICE_MJPEG_PORT`, `WDA_FAILURES_BEFORE_REBOOT` (also not `0`), `REBOOT_INTERVAL` and `REBOOT_CONFIRM_TIMEOUT`, `ALLOW_REBOOT` and `DDI_DOWNLOAD` (`true` or `false`), `WDA_BIND_ADDRESS` (`auto`, `all` or an IPv4 or IPv6 address); for `ios-sim` also `HOST_OS` (`DARWIN` only), `HOST_SSH_USER` (required), `HOST_SSH_PORT` and `HOST_SSH_PROXY_PORT` (non-negative integers).
+Set these environment variables when starting the container. `DEVICE_UDID` is required. The entrypoint validates the configuration before anything is started, logs every invalid variable and exits with `0`: `DEVICE_UDID`, `HOST_OS`, `DEVICE_CONNECTION`, `DEVICE_ADDRESS` (required for `proxy`, and for `wireless` without `USBMUXD_SOCKET_ADDRESS`), the non-negative integers `POLLING_SEC`, `USBMUXD_PORT`, `WDA_PORT`, `MJPEG_PORT`, `WDA_WAIT_TIMEOUT`, `DEVICE_UNAVAILABLE_TIMEOUT`, `DEVICE_WDA_PORT`, `DEVICE_MJPEG_PORT`, `WDA_FAILURES_BEFORE_REBOOT` (also not `0`), `REBOOT_INTERVAL` and `REBOOT_CONFIRM_TIMEOUT`, `ALLOW_REBOOT`, `DDI_DOWNLOAD` and `SHARE_WDA_LOG` (`true` or `false`), `WDA_BIND_ADDRESS` (`auto`, `all` or an IPv4 or IPv6 address); for `ios-sim` also `HOST_OS` (`DARWIN` only), `HOST_SSH_USER` (required), `DEVICE_UDID` (a UUID), `WDA_BUNDLEID` (a bundle identifier), `HOST_SSH_PORT` and `HOST_SSH_PROXY_PORT` (non-negative integers); with `CONNECTOR_PEERS` (the names of containers separated by commas) also `PEER_FILTER_INTERVAL` (a positive integer).
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -169,7 +166,7 @@ Without `DDI_DIR`, without the image of the device (e.g. tvOS before 17) or when
 
 ## Developer Mode
 
-The developer services of a device need its Developer Mode (iOS 16+). `mcloud-ios devmode <udid> [arm|enable]` prints `DeveloperModeStatus=true` or `false` of the device from lockdown (AMFI), after the request of AMFI of the action: `arm` arms a device without a passcode, which restarts (it prints `armed: the device restarts`), `enable` after that restart turns Developer Mode on without the question a person answers at the device otherwise. `mdm supervise` of mcloud-agent uses it: `ios devmode` of go-ios asks the image mounter for the status, which a device just supervised may refuse below iOS 27, and sends the enable only within a minute after its own arm.
+The developer services of a device need its Developer Mode (iOS 16+). `docker exec <connector> mcloud-ios devmode <udid> [arm|enable]` prints `DeveloperModeStatus=true` or `false` of the device from lockdown (AMFI), after the request of AMFI of the action: `arm` arms a device without a passcode (a device with a passcode refuses it), which restarts: it prints `armed: the device restarts` instead of the status; `enable` after that restart turns Developer Mode on without the question a person answers at the device otherwise. An error (e.g. another action than `arm` or `enable`, a device that refuses the request) exits with `1`. `mdm supervise` of mcloud-agent uses it: `ios devmode` of go-ios asks the image mounter for the status, which a device just supervised may refuse below iOS 27, and sends the enable only within a minute after its own arm.
 
 ## Wireless: netmuxd
 
@@ -221,11 +218,11 @@ Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of
 
 Every test script prints its checks and writes JUnit XML into `JUNIT_DIR` when it is set.
 
-The GitHub Actions workflow `.github/workflows/ci.yml` runs the same `lint`, `test` and `docker` jobs on pushes and pull requests to `develop`, `main` and `master`. The jobs of the tests (`tests` and `docker`) skip their steps on the code that passed them before, e.g. after a change of the documentation only (the patterns of `.github/tested-tree-ignore`, README.md#the-tested-trees of mcloud-conventions).
+The GitHub Actions workflow `.github/workflows/ci.yml` runs the same checks on the pushes and the pull requests to `develop` and `main` (the jobs `lint`, `tests` and `docker`, and `private-values`), then `publish` pushes the image of a merge into `develop` or of a release tag and `release` creates the GitHub release of a tag. The jobs of the tests (`tests` and `docker`) skip their steps on the code that passed them before, e.g. after a change of the documentation only (the patterns of `.github/tested-tree-ignore`, README.md#the-tested-trees of mcloud-conventions).
 
-Dependabot (`.github/dependabot.yml`) opens weekly pull requests for the GitHub Actions and the images of the `Dockerfile`. The linters of `tests/requirements-lint.txt` are the shared ones of mcloud-conventions, updated there and synced; the Alpine packages, go-ios (with its patches), netmuxd and usbmuxd are updated by hand.
+Dependabot (`.github/dependabot.yml`) opens one weekly pull request for each of the GitHub Actions and the images of the `Dockerfile` (all their version updates together; a security update gets its own). The linters of `tests/requirements-lint.txt` are the shared ones of mcloud-conventions, updated there and synced; the Alpine packages, go-ios (with its patches), netmuxd, usbmuxd and the Go modules of the helper (`tools/mcloud-ios/go.mod`) are updated by hand.
 
-The conventions of the style, the formatting and the tooling of this repository are in [CONVENTIONS.md](CONVENTIONS.md), the same in all the MCloud docker image repositories.
+The conventions of the style, the formatting and the tooling of this repository are in [CONVENTIONS.md](CONVENTIONS.md), the same in all the MCloud repositories.
 
 ### go-ios patches
 
