@@ -98,6 +98,8 @@ ENV DEVICE_UDID="" \
     # the address WDA listens on: auto (the loopback of the device for usb), all or an IP address
     WDA_BIND_ADDRESS=auto \
     WDA_WAIT_TIMEOUT=30 \
+    # how long a request of a client may keep WDA busy before the holder counts its unanswered status again
+    WDA_BUSY_TIMEOUT=300 \
     # a reboot of the device when WDA can't start because testmanagerd of the device does not answer
     ALLOW_REBOOT=false \
     WDA_FAILURES_BEFORE_REBOOT=3 \
@@ -130,14 +132,16 @@ WORKDIR /opt/zebrunner/
 COPY certs/ /usr/local/share/ca-certificates/
 
 RUN mkdir -p /tmp/log /tmp/zebrunner /opt/zebrunner/devimages && \
-    # busybox-extras include (unzip, wget, iputils-ping (ping), nc) packages; iptables: the peer filter (util/peerfilter.sh)
+    # busybox-extras include (unzip, wget, iputils-ping (ping), nc) packages; iptables: the peer filter (util/peerfilter.sh);
+    # iproute2-ss: the requests that keep WDA busy (wdaBusyRequest of entrypoint.sh)
     # All the packages are in the main and community repositories of the pinned release, so no edge/testing is needed;
     # busybox-extras needs the busybox of its release: busybox, busybox-binsh and ssl_client of the base image are upgraded
     apk add --no-cache \
         bash=5.3.9-r2 nano=9.4-r0 jq=1.8.2-r0 curl=8.24.0-r0 socat=1.8.1.3-r1 libc6-compat=1.1.0-r5 \
         busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 \
         busybox-extras=1.38.0-r13 libimobiledevice-glue=1.3.2-r0 libusb=1.0.30-r0 libimobiledevice=1.4.0-r0 \
-        net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.6_p2-r0 iptables=1.8.13-r0 && \
+        net-tools=2.10-r3 ca-certificates=20261020-r0 openssh-client-default=10.6_p2-r0 iptables=1.8.13-r0 \
+        iproute2-ss=7.3.0-r0 && \
     update-ca-certificates
 
 COPY --from=goios /out/ios /usr/local/bin/
