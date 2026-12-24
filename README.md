@@ -13,13 +13,13 @@ The certificate `certs/apple-root-ca.crt` (Apple Root CA) is added to the CA bun
 ## Build
 
 ```bash
-make build VERSION=2.2   # public.ecr.aws/zebrunner/mcloud-ios-connector:2.2 in the local docker
-make push VERSION=2.2    # built by docker buildx and pushed: docker login public.ecr.aws first
+make build VERSION=<version>   # public.ecr.aws/zebrunner/mcloud-ios-connector:<version> in the local docker
+make push VERSION=<version>    # built by docker buildx and pushed: docker login public.ecr.aws first
 ```
 
 `make build` builds the image for the platform of this machine, `make push` builds `linux/amd64` and `linux/arm64` (`PLATFORMS`) with `docker buildx` and pushes them as one multi-platform image. `IMAGE_REPO` sets another repository (e.g. `IMAGE_REPO=registry.example.com/mcloud-ios-connector`), `VERSION` is the tag and the `org.opencontainers.image.version` label (`dev` by default, required by `push`). `make push` uses the buildx builder `mcloud` (docker-container driver), which it creates once; another platform than the one of the machine needs QEMU (`docker run --privileged --rm tonistiigi/binfmt --install all`).
 
-The file `VERSION` is the release in work (bumped by hand after a release, CONVENTIONS.md#versions). The `publish` job of CI pushes the image of every merge into `develop` after all the checks passed: `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>-develop-latest`, the newest commit of `develop` and the only image of `develop` kept (its label `org.opencontainers.image.version` is `<VERSION>-develop-<sha>`, 7 characters of the commit; the earlier ones are deleted). Each platform is built on a runner of its own (arm64 on an arm64 runner) and pushed by digest, with the cache of GitHub Actions (`PUSH_OUTPUT` and `PUSH_CACHE` of `make push`), then the job merges them into the image. A release is the tag `<VERSION>` of a merge of `develop` into `main` (CONVENTIONS.md#versions): its CI pushes `public.ecr.aws/zebrunner/mcloud-ios-connector:<VERSION>` and creates the GitHub release.
+The version is the tag of git of a release, no file keeps it (CONVENTIONS.md#versions). The `publish` job of CI pushes the image of every merge into `develop` after all the checks passed: `public.ecr.aws/zebrunner/mcloud-ios-connector:develop-latest`, the newest commit of `develop` and the only image of `develop` kept (its label `org.opencontainers.image.version` is `develop-<sha>`, 7 characters of the commit; the earlier ones are deleted). Each platform is built on a runner of its own (arm64 on an arm64 runner) and pushed by digest, with the cache of GitHub Actions (`PUSH_OUTPUT` and `PUSH_CACHE` of `make push`), then the job merges them into the image. A release is `make release VERSION=<version>` ([the releases](https://github.com/zebrunner/mcloud-conventions/blob/main/README.md#the-releases) of mcloud-conventions): it opens the pull request of `develop` into `main`, a maintainer merges it after its CI and tags the merge commit `<version>`; CI of the tag pushes `public.ecr.aws/zebrunner/mcloud-ios-connector:<version>` and creates the GitHub release.
 
 ## Run
 
@@ -35,7 +35,7 @@ docker run -d --name device-<name>-<udid>-connector --net device-<name>-<udid> -
   -v devimages_cache:/opt/zebrunner/devimages \
   -v device-<name>-<udid>-lockdown:/var/lib/lockdown \
   -v device-<name>-<udid>:/tmp/log \
-  public.ecr.aws/zebrunner/mcloud-ios-connector:2.1
+  public.ecr.aws/zebrunner/mcloud-ios-connector:<version>
 ```
 
 - `--device /dev/device-<name>-<udid>:/dev/bus/usb/<bus>/<device>`: the USB device for the usbmuxd of the container, the symlink of the udev rule of mcloud-agent passed at the path of its bus (`usb` on Linux only).
@@ -217,6 +217,8 @@ Sometimes testmanagerd of a device stops answering, e.g. after a mass restart of
 | `make lint` | `tests/lint.sh`: yamllint, actionlint, hadolint, pymarkdown, `bash -n`, ShellCheck and shfmt (style of `.editorconfig`), every env var of the `Dockerfile` documented in this README, gofmt and go vet of `tools/mcloud-ios` (when Go is installed), the text file checks of CONVENTIONS.md. The tools are installed into `.venv` from `tests/requirements-lint.txt`; hadolint comes from `brew install hadolint` on macOS. |
 | `make test` | The static checks of the repository (`tests/repo_test.sh`: the pins of the `Dockerfile`, the Dependabot configuration) and the tests of `util/logger.sh`, `util/debug.sh` and `entrypoint.sh`: configuration validation, usbmuxd, device polling, Developer Image (the images of `DDI_DIR` and the download), WDA installation, start and port forwarding with their recovery and retry limits, Linux iOS 17+ (go-ncm, tunnel), the userspace tunnel of macOS, WDA health checks, the connections (`wireless` with netmuxd, `proxy`, `ios-sim` over ssh), the peer filter, `SIGTERM`, the `DEBUG` and `VERBOSE` modes. The tools are stubs (`ios`, `nc`, `socat`, `curl`, `ssh`, `netmuxd`, `iptables`, `getent`, ...), so no docker and no iOS device are needed, but bash 4+ and jq are (on macOS `brew install bash`). `tests/helper_test.sh`: `go test` of `tools/mcloud-ios` with a fake usbmuxd (the replies of netmuxd, added or not, and its timeout; the actions of `devmode`), skipped without Go. |
 | `make docker` | `tests/image_test.sh`: builds the image (`PLATFORM`: `linux/amd64` by default or `linux/arm64`, `IMAGE` overrides its tag, `REBUILD=true` rebuilds it), checks its contents, the installed versions of the pinned packages, configuration, configuration validation, the entrypoint startup without a device, `docker stop` and the peer filter of the image (iptables with `NET_ADMIN`). |
+
+`make release VERSION=<version>` opens the pull request of a release into `main`, see [Build](#build).
 
 Every test script prints its checks and writes JUnit XML into `JUNIT_DIR` when it is set.
 
