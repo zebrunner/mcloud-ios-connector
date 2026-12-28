@@ -200,8 +200,16 @@ case "$1" in
     [[ "$FAKE_DEVICE" == absent ]] && { echo "device not found"; exit 1; }
     [[ "$FAKE_DEVICE" == missing ]] && { echo "failed getting info"; exit 1; }
     # refused: lockdown of the device refuses the pair record of the host
-    [[ "$FAKE_DEVICE" == refused ]] &&
-      { echo "{\"err\":\"StartSession failed: {EnableSessionSSL:false Request: SessionID: Error:} error: failed to start new lockdown session: InvalidHostID\",\"level\":\"fatal\",\"msg\":\"failed getting info\"}"; exit 1; }
+    # refused: lockdown of the device refuses the pair record of the host, the first FAKE_INFO_FAILS times (0: always),
+    # then the device is paired again (record-2); unplugged: it refuses twice, then it is gone
+    if [[ ("$FAKE_DEVICE" == refused && ("$FAKE_INFO_FAILS" -eq 0 || "$n" -lt "$FAKE_INFO_FAILS")) ||
+      ("$FAKE_DEVICE" == unplugged && "$n" -lt 2) ]]; then
+      echo "{\"err\":\"StartSession failed: {EnableSessionSSL:false Request: SessionID: Error:} error: failed to start new lockdown session: InvalidHostID\",\"level\":\"fatal\",\"msg\":\"failed getting info\"}"
+      exit 1
+    fi
+    [[ "$FAKE_DEVICE" == unplugged ]] && { echo "device not found"; exit 1; }
+    [[ "$FAKE_DEVICE" == refused && "$n" -eq "$FAKE_INFO_FAILS" && -d "$FAKE_WORK/lockdown" ]] &&
+      echo record-2 > "$FAKE_WORK/lockdown/${DEVICE_UDID}.plist"
     # paired: answers with the pair record of the lockdown folder only; untrusted: the device refuses the record,
     # usbmuxd removes it
     record="$FAKE_WORK/lockdown/${DEVICE_UDID}.plist"
@@ -1928,21 +1936,79 @@ check "LOCKDOWN_CHECK_INTERVAL=0 does not check lockdown" "0" "$(lockdown_checks
 check "LOCKDOWN_CHECK_INTERVAL=0 has no state file" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
 check "LOCKDOWN_CHECK_INTERVAL=0: WDA is checked as before" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
 
+# the start of a device that refuses the pair record: it waits in the running container, the 5th wait of 30 seconds
+# stops it (SIGTERM of the sleep stub)
 scenario
+HOST_OS=LINUX
 FAKE_DEVICE=refused
+rm "${WORK}/wda_ok"
+started="$SECONDS"
 run_entrypoint
 check "a device that refuses the pair record at the start has the state file" "InvalidHostID" "$(cat "$refused" 2> /dev/null)"
 check "the refusal at the start is logged once over the polls" "1" "$(count '\[ERROR\] The device does not accept the pair record' "$OUT")"
-check "a device that refuses the pair record at the start restarts within its budget" "1" "$STATUS"
-rerun_entrypoint
+check "the wait is logged once" "1" "$(count 'Waiting for the device to accept the pair record of this host (InvalidHostID)' "$OUT")"
+check "the device is polled every 30 seconds while it refuses the pair record" "5" "$(cat "${WORK}/sleep30.n" 2> /dev/null)"
+check_not_contains "a device that refuses the pair record at the start does not restart" "Restarting!" "$OUT"
+check "a device that refuses the pair record at the start exits only on SIGTERM" "1" "$(count 'Exiting!' "$OUT")"
+check "WDA is not started while the device refuses the pair record" "0" "$(count '^runwda' "$(calls ios)")"
+check "the WDA ports are not forwarded while the device refuses the pair record" "0" "$(count '^forward' "$(calls ios)")"
+check "the healthcheck fails while the device waits" "1" "$(healthcheck)"
+check_contains "SIGTERM ends the wait" "Stopped. Exiting!" "$OUT"
+check "SIGTERM while waiting exits with 0" "0" "$STATUS"
+check "SIGTERM ends the wait at once" "true" "$([[ $((SECONDS - started)) -lt 10 ]] && echo true || echo false)"
+rerun_entrypoint nowda
 check "the refusal is not logged again after a restart" "0" "$(count '\[ERROR\] The device does not accept the pair record' "$OUT")"
-FAKE_DEVICE=ok
+
+scenario
+HOST_OS=LINUX
+FAKE_DEVICE=refused
+FAKE_INFO_FAILS=2
 mkdir -p "${WORK}/lockdown"
-echo record-2 > "$record"
-rerun_entrypoint
+echo record-1 > "$record"
+rm "${WORK}/wda_ok"
+run_entrypoint
+check "the device is awaited until it accepts the pair record" "2" "$(cat "${WORK}/sleep30.n" 2> /dev/null)"
 check_contains "the device that accepts the pair record at the start is logged" "The device accepts the pair record of this host again." "$OUT"
 check "the state file is removed at the start" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
-check "the pair record is backed up at the start" "record-2" "$(cat "$backup" 2> /dev/null)"
+check "the pair record of the new pairing is backed up at the start" "record-2" "$(cat "$backup" 2> /dev/null)"
+check "WDA starts after the wait" "1" "$(count '^runwda' "$(calls ios)")"
+check_contains "the WDA port is forwarded after the wait" "forward 8100 8100" "$(calls ios)"
+check_contains "WDA becomes healthy after the wait" "Wda status is OK!" "$OUT"
+
+scenario
+FAKE_DEVICE=refused
+mkdir -p "${WORK}/zebrunner"
+echo $(($(date +%s) - 700)) > "${WORK}/zebrunner/device-unavailable-since"
+run_entrypoint
+check_not_contains "the wait does not count for DEVICE_UNAVAILABLE_TIMEOUT" "not more than 600 allowed" "$OUT"
+check "the wait resets the time of the unavailable device" "false" \
+  "$([[ -e "${WORK}/zebrunner/device-unavailable-since" ]] && echo true || echo false)"
+
+scenario
+FAKE_DEVICE=unplugged
+run_entrypoint
+check_contains "a device unplugged while it waits is not found" "Device is not found '00008030-TEST'!" "$OUT"
+check "a device unplugged while it waits is polled 10 times" "12" "$(count '^info --udid=00008030-TEST' "$(calls ios)")"
+check_contains "a device unplugged while it waits is unavailable as before" "Device is not available:" "$OUT"
+check "a device unplugged while it waits restarts within its budget" "1" "$STATUS"
+check "the budget of the unplugged device starts at its unplug" "true" \
+  "$([[ $(($(date +%s) - $(cat "${WORK}/zebrunner/device-unavailable-since"))) -lt 60 ]] && echo true || echo false)"
+
+scenario
+FAKE_DEVICE=absent
+run_entrypoint
+check "a device that is not found is polled 10 times as before" "10" "$(count '^info --udid=00008030-TEST' "$(calls ios)")"
+check "a device that is not found restarts within its budget as before" "1" "$STATUS"
+check "a device that is not found has no state file" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+check_not_contains "a device that is not found is not awaited" "Waiting for the device to accept" "$OUT"
+
+scenario
+FAKE_DEVICE=refused
+LOCKDOWN_CHECK_INTERVAL=0
+export LOCKDOWN_CHECK_INTERVAL
+run_entrypoint
+check "LOCKDOWN_CHECK_INTERVAL=0: a refusal at the start restarts as before" "1" "$STATUS"
+check "LOCKDOWN_CHECK_INTERVAL=0: no state file at the start" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
 
 scenario
 HOST_OS=LINUX

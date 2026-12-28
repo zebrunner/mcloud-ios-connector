@@ -248,7 +248,9 @@ exitWithinBudget() {
 # session every LOCKDOWN_CHECK_INTERVAL seconds (usb and wireless: the pair record of usbmuxd or netmuxd; a simulator and
 # the proxy connection have none). While the device refuses the record the connector does not forward the WDA and MJPEG
 # ports: STF loses the device as when WDA does not answer, and the hub does not offer it; WDA keeps running on the
-# device. The state file tells the reason: mcloud-agent reads it (docker exec <connector> cat <file>) to pair a
+# device. A device that refuses the record at the start waits for it in the running container (the poll of the
+# device): WDA is not started, no restart, the wait does not count for DEVICE_UNAVAILABLE_TIMEOUT. The state file
+# tells the reason: mcloud-agent reads it (docker exec <connector> cat <file>, running connectors only) to pair a
 # supervised device again with the supervision identity, and the healthcheck of the image fails while it exists
 lockdownRefusedFile="/run/mcloud/lockdown-refused"
 # while the device refuses the record, the holder checks lockdown this often: a new pairing is noticed quickly
@@ -942,6 +944,8 @@ declare -i index=0
 isAvailable=0
 # quiet: the polls of an awaited network device are logged once per 12
 quiet=0
+# the device that refuses the pair record is awaited (see Lockdown health): its wait is logged once
+refusalAwaited=0
 while [[ $index -lt 10 ]] || networkDeviceAwaited; do
   quiet=0
   [[ $index -lt 10 || $((index % 12)) -eq 0 ]] || quiet=1
@@ -963,8 +967,19 @@ while [[ $index -lt 10 ]] || networkDeviceAwaited; do
     logger "ERROR" "Restarting with the restored pair record!"
     exit 1
   elif [[ $lockdownChecks -eq 1 ]] && refusal=$(lockdownRefusal "$deviceInfo") && [[ -n "$refusal" ]]; then
+    # the device waits for a new pairing in the running container (mcloud-agent pairs the device of a running
+    # connector only): no restart, and the wait does not count for DEVICE_UNAVAILABLE_TIMEOUT
     lockdownRefused "$refusal" "$deviceInfo"
-    [[ $quiet -eq 1 ]] || logger "WARN" "The device does not accept the pair record of this host (${refusal})."
+    if [[ $refusalAwaited -eq 0 ]]; then
+      logger "WARN" "Waiting for the device to accept the pair record of this host (${refusal}): WDA is not started, lockdown is checked every ${LOCKDOWN_REFUSED_INTERVAL} seconds."
+      refusalAwaited=1
+    else
+      logger "DEBUG" "The device still does not accept the pair record of this host (${refusal})."
+    fi
+    rm -f "$deviceUnavailableFile"
+    index=0
+    pause "$LOCKDOWN_REFUSED_INTERVAL"
+    continue
   elif [[ "${deviceInfo}" == *"PairRecord"* || "${deviceInfo}" == *"is the device paired"* ]]; then
     logger "WARN" "No pair record of '$DEVICE_UDID'."
   elif [[ "${deviceInfo}" == *"failed getting info"* ]]; then
