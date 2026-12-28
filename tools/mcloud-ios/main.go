@@ -6,6 +6,9 @@
 //	mcloud-ios devmode <udid> [arm|enable]        shows DeveloperModeStatus of the device (lockdown of AMFI) after
 //	                                              the request of AMFI, if any: arm (the device restarts), enable
 //	                                              (after the restart of arm)
+//	mcloud-ios lockdown <udid>                    starts a lockdown session with the pair record of the host
+//	                                              (StartSession) and closes it: fails with the error of lockdown,
+//	                                              e.g. InvalidHostID of a device that refuses the record
 //
 // The usbmuxd address is read from USBMUXD_SOCKET_ADDRESS like go-ios does, /var/run/usbmuxd by default.
 package main
@@ -31,6 +34,9 @@ const (
 // muxTimeout limits a request to usbmuxd and its reply: a silent netmuxd must not block the entrypoint
 var muxTimeout = 10 * time.Second
 
+// lockdownTimeout limits the lockdown session of the check: a device that does not answer must not block the holder
+var lockdownTimeout = 20 * time.Second
+
 func main() {
 	if len(os.Args) < 3 {
 		usage()
@@ -54,6 +60,8 @@ func main() {
 			action = os.Args[3]
 		}
 		err = devMode(os.Args[2], action)
+	case "lockdown":
+		err = lockdownSession(os.Args[2])
 	default:
 		usage()
 	}
@@ -67,6 +75,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: mcloud-ios wifi-connections <udid> [on|off]")
 	fmt.Fprintln(os.Stderr, "       mcloud-ios add-network-device <udid> <ip>")
 	fmt.Fprintln(os.Stderr, "       mcloud-ios devmode <udid> [arm|enable]")
+	fmt.Fprintln(os.Stderr, "       mcloud-ios lockdown <udid>")
 	os.Exit(2)
 }
 
@@ -214,4 +223,34 @@ func checkDevModeAction(action string) error {
 		return nil
 	}
 	return fmt.Errorf("the action must be arm or enable, but it is '%s'", action)
+}
+
+// lockdownSession starts a lockdown session with the pair record of the host and closes it: the cheapest request that
+// tells whether the device accepts the record (no values, no service). Its error tells why not, e.g. "failed to start
+// new lockdown session: InvalidHostID" of a device that does not know the host any more
+func lockdownSession(udid string) error {
+	done := make(chan error, 1)
+	go func() {
+		device, err := ios.GetDevice(udid)
+		if err != nil {
+			done <- err
+			return
+		}
+		lockdown, err := ios.ConnectLockdownWithSession(device)
+		if err != nil {
+			done <- err
+			return
+		}
+		lockdown.Close()
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			fmt.Println("StartSession=OK")
+		}
+		return err
+	case <-time.After(lockdownTimeout):
+		return fmt.Errorf("lockdown of the device did not answer within %v", lockdownTimeout)
+	}
 }

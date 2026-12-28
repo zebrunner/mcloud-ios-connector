@@ -71,6 +71,9 @@ WDA_BIND_ADDRESS="${WDA_BIND_ADDRESS,,}"
 # true: WDA writes its XCTest log to WDA_LOG_FILE, appium shares it with the session (the same variable of appium)
 SHARE_WDA_LOG="${SHARE_WDA_LOG:-false}"
 SHARE_WDA_LOG="${SHARE_WDA_LOG,,}"
+# How often in seconds the holder checks that lockdown of the device accepts the pair record of the host; 0: never
+# (see the Lockdown health section)
+LOCKDOWN_CHECK_INTERVAL="${LOCKDOWN_CHECK_INTERVAL:-300}"
 # The volume of the device with the pair records: it survives a new container
 lockdownDir="/var/lib/lockdown"
 
@@ -116,7 +119,7 @@ if [[ "$DEVICE_CONNECTION" == "ios-sim" ]]; then
   fi
 fi
 numericVars=(POLLING_SEC USBMUXD_PORT WDA_PORT MJPEG_PORT WDA_WAIT_TIMEOUT DEVICE_UNAVAILABLE_TIMEOUT DEVICE_WDA_PORT
-  DEVICE_MJPEG_PORT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL REBOOT_CONFIRM_TIMEOUT WDA_BUSY_TIMEOUT)
+  DEVICE_MJPEG_PORT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL REBOOT_CONFIRM_TIMEOUT WDA_BUSY_TIMEOUT LOCKDOWN_CHECK_INTERVAL)
 if [[ "$DEVICE_CONNECTION" == "ios-sim" ]]; then
   numericVars+=(HOST_SSH_PORT HOST_SSH_PROXY_PORT)
 fi
@@ -236,6 +239,86 @@ exitWithinBudget() {
   fi
   logger "ERROR" "Restarting!"
   exit 1
+}
+
+#### Lockdown health
+# WDA keeps answering when lockdown of the device refuses the pair record of the host (StartSession: InvalidHostID,
+# e.g. the device forgot the host; ClearPasscode of an MDM unpairs every host), but every Appium session fails in a
+# second: XCUITest installs the app through InstallationProxy, which needs lockdown. So the holder starts a lockdown
+# session every LOCKDOWN_CHECK_INTERVAL seconds (usb and wireless: the pair record of usbmuxd or netmuxd; a simulator and
+# the proxy connection have none). While the device refuses the record the connector does not forward the WDA and MJPEG
+# ports: STF loses the device as when WDA does not answer, and the hub does not offer it; WDA keeps running on the
+# device. A device that refuses the record at the start waits for it in the running container (the poll of the
+# device): WDA is not started, no restart, the wait does not count for DEVICE_UNAVAILABLE_TIMEOUT. The state file
+# tells the reason: mcloud-agent reads it (docker exec <connector> cat <file>, running connectors only) to pair a
+# supervised device again with the supervision identity, and the healthcheck of the image fails while it exists
+lockdownRefusedFile="/run/mcloud/lockdown-refused"
+# while the device refuses the record, the holder checks lockdown this often: a new pairing is noticed quickly
+LOCKDOWN_REFUSED_INTERVAL=30
+lockdownChecks=0
+if [[ "$DEVICE_CONNECTION" =~ ^(usb|wireless)$ && "$LOCKDOWN_CHECK_INTERVAL" -gt 0 ]]; then
+  lockdownChecks=1
+else
+  rm -f "$lockdownRefusedFile"
+fi
+# the SECONDS of the last check of the holder, empty: the first check of the holder checks lockdown too
+lastLockdownCheck=""
+
+# lockdownRefusal <output>: the reason in the output of go-ios when lockdown of the device refuses the pair record of
+# the host (the error of StartSession); nothing for another failure (a USB drop, a timeout, a device that is not found)
+lockdownRefusal() {
+  grep -oE 'InvalidHostID|InvalidPairRecord' <<< "$1" | head -1
+}
+
+# isLockdownRefused: lockdown of the device refuses the pair record of the host (the state file exists)
+isLockdownRefused() {
+  [[ $lockdownChecks -eq 1 && -e "$lockdownRefusedFile" ]]
+}
+
+# lockdownRefused <reason> <output>: writes the state file of the refusal and stops the forwarding of WDA (forwardPort
+# waits while the file exists); logged once per refusal: the file survives the restarts of the container
+lockdownRefused() {
+  if [[ "$(cat "$lockdownRefusedFile" 2> /dev/null)" != "$1" ]]; then
+    mkdir -p "$(dirname "$lockdownRefusedFile")"
+    echo "$1" > "$lockdownRefusedFile"
+    logger "ERROR" "The device does not accept the pair record of this host ($1): ${2//$'\n'/ }"
+    logger "ERROR" "A supervised device is paired again by mcloud-agent with the supervision identity (MDM_SUPERVISION_P12 of the agent), by hand: P12_PASSWORD=... ios pair --p12file=<supervision.p12> --udid=${DEVICE_UDID}. A device that is not supervised: unplug and plug it, unlock it and tap Trust. Until then the WDA and MJPEG ports are not forwarded (the device is not offered) and lockdown is checked every ${LOCKDOWN_REFUSED_INTERVAL} seconds (${lockdownRefusedFile})."
+  fi
+  pkill -f "ios forward ${WDA_PORT} " 2> /dev/null
+  pkill -f "ios forward ${MJPEG_PORT} " 2> /dev/null
+}
+
+# lockdownAccepted: the device accepts the pair record again (e.g. it was paired again): the state file is removed and
+# the new pair record is backed up
+lockdownAccepted() {
+  [[ -e "$lockdownRefusedFile" ]] || return 0
+  rm -f "$lockdownRefusedFile"
+  logger "The device accepts the pair record of this host again."
+  backupPairRecord
+}
+
+# checkLockdown: starts a lockdown session with the pair record of the host (mcloud-ios lockdown) when it is due: every
+# LOCKDOWN_CHECK_INTERVAL seconds, at every check of the holder while the device refuses the record. Another failure
+# (a USB drop, a timeout) changes nothing
+checkLockdown() {
+  local output
+  local reason
+  [[ $lockdownChecks -eq 1 ]] || return 0
+  if ! isLockdownRefused && [[ -n "$lastLockdownCheck" ]] &&
+    [[ $((SECONDS - lastLockdownCheck)) -lt $LOCKDOWN_CHECK_INTERVAL ]]; then
+    return 0
+  fi
+  lastLockdownCheck=$SECONDS
+  if output=$(mcloud-ios lockdown "$DEVICE_UDID" 2>&1); then
+    lockdownAccepted
+    return 0
+  fi
+  reason=$(lockdownRefusal "$output")
+  if [[ -n "$reason" ]]; then
+    lockdownRefused "$reason" "$output"
+  else
+    logger "WARN" "Lockdown of the device is not checked: ${output//$'\n'/ }"
+  fi
 }
 
 # the seconds a check waits for the status of WDA
@@ -502,17 +585,26 @@ waitForWda() {
 }
 
 # holdWda: the entrypoint holder, WebDriverAgent is checked every 33 seconds, a restart is asked when it does not
-# answer 4 times in a row; a check while WDA runs a request of a client (wdaBusyRequest) is not counted
+# answer 4 times in a row; a check while WDA runs a request of a client (wdaBusyRequest) is not counted. Lockdown is
+# checked too (checkLockdown): while the device refuses the pair record WDA is not forwarded and not checked
 holdWda() {
   declare -i wdaCount=0
   local busy
+  local interval=33
   while :; do
-    pause 33
+    pause "$interval"
     exitOnBackgroundFailure
     if networkDeviceLeft; then
       logger "ERROR" "The network device '$DEVICE_UDID' left netmuxd (its heartbeat failed: Wi-Fi dropped, the device sleeps or reboots). Restarting to add it again!"
       exit 1
     fi
+    checkLockdown
+    if isLockdownRefused; then
+      interval=$LOCKDOWN_REFUSED_INTERVAL
+      wdaCount=0
+      continue
+    fi
+    interval=33
     if isWdaUp; then
       logger "Wda status is OK!"
       wdaCount=0
@@ -852,6 +944,8 @@ declare -i index=0
 isAvailable=0
 # quiet: the polls of an awaited network device are logged once per 12
 quiet=0
+# the device that refuses the pair record is awaited (see Lockdown health): its wait is logged once
+refusalAwaited=0
 while [[ $index -lt 10 ]] || networkDeviceAwaited; do
   quiet=0
   [[ $index -lt 10 || $((index % 12)) -eq 0 ]] || quiet=1
@@ -865,12 +959,27 @@ while [[ $index -lt 10 ]] || networkDeviceAwaited; do
     logger "Device info:"
     echo "$deviceInfo" | jq --raw-input '. as $line | try (fromjson) catch $line'
     isAvailable=1
+    lockdownAccepted
     backupPairRecord
     break
   elif restorePairRecord; then
     # usbmuxd removed the record in its preflight of this start: a new usbmuxd reads the restored one
     logger "ERROR" "Restarting with the restored pair record!"
     exit 1
+  elif [[ $lockdownChecks -eq 1 ]] && refusal=$(lockdownRefusal "$deviceInfo") && [[ -n "$refusal" ]]; then
+    # the device waits for a new pairing in the running container (mcloud-agent pairs the device of a running
+    # connector only): no restart, and the wait does not count for DEVICE_UNAVAILABLE_TIMEOUT
+    lockdownRefused "$refusal" "$deviceInfo"
+    if [[ $refusalAwaited -eq 0 ]]; then
+      logger "WARN" "Waiting for the device to accept the pair record of this host (${refusal}): WDA is not started, lockdown is checked every ${LOCKDOWN_REFUSED_INTERVAL} seconds."
+      refusalAwaited=1
+    else
+      logger "DEBUG" "The device still does not accept the pair record of this host (${refusal})."
+    fi
+    rm -f "$deviceUnavailableFile"
+    index=0
+    pause "$LOCKDOWN_REFUSED_INTERVAL"
+    continue
   elif [[ "${deviceInfo}" == *"PairRecord"* || "${deviceInfo}" == *"is the device paired"* ]]; then
     logger "WARN" "No pair record of '$DEVICE_UDID'."
   elif [[ "${deviceInfo}" == *"failed getting info"* ]]; then
@@ -1198,9 +1307,15 @@ runWda() {
   # a run of WDA longer than that was a start: only the failed starts in a row count
   local wdaStableSec=60
   local runStart
+  local reason
   local bindArgs=()
   [[ -n "$wdaBindIp" ]] && bindArgs=(--env USE_IP="$wdaBindIp")
   while [[ $index -lt 10 ]]; do
+    if isLockdownRefused; then
+      # WDA can't start while lockdown refuses the pair record: it starts again when the device accepts the record
+      pause 5
+      continue
+    fi
     if ! (pgrep -f "ios runwda" > /dev/null 2>&1); then
       runStart=$SECONDS
       # The output is also kept to detect the failures that a retry can't fix
@@ -1218,6 +1333,12 @@ runWda() {
         logger "ERROR" "WDA can't be launched: invalid code signature, inadequate entitlements or its profile is not trusted by the user."
         logger "ERROR" "Re-sign WDA with a valid profile and trust it on the device. Exiting!"
         exitInBackground 0
+      fi
+      reason=$(lockdownRefusal "$(cat "$wdaRunOutputFile" 2> /dev/null)")
+      if [[ $lockdownChecks -eq 1 && -n "$reason" ]]; then
+        lockdownRefused "$reason" "$(grep -m1 -E "$reason" "$wdaRunOutputFile")"
+        logger "WARN" "'ios runwda' process broke: lockdown refuses the pair record."
+        continue
       fi
       if grep -qE "$wdaHangPattern" "$wdaRunOutputFile"; then
         logger "WARN" "WDA can't start: testmanagerd of the device does not answer (e.g. 'loading Accessibility' in the WDA log)."
@@ -1266,8 +1387,17 @@ forwardPort() {
   local isPortForwarded=0
   # TODO: adjust timeout based on real usage
   while [[ $index -lt 30 ]]; do
+    if isLockdownRefused; then
+      # the port is not forwarded while lockdown refuses the pair record (lockdownRefused)
+      pause 5
+      continue
+    fi
     if ! (pgrep -f "ios forward $port" > /dev/null 2>&1); then
       ios forward "$port" "$port" --udid="$DEVICE_UDID" > /dev/null 2>&1
+      if isLockdownRefused; then
+        logger "WARN" "Port '$port' is not forwarded while lockdown refuses the pair record."
+        continue
+      fi
       logger "WARN" "Port '$port' forwarding broke. Attempt to recover."
       isPortForwarded=0
     else

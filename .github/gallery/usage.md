@@ -8,7 +8,7 @@ Deploy it with the farm: the installation guide of [Zebrunner MCloud](https://gi
 
 | Tag | The image |
 | --- | --- |
-| `<version>`, e.g. `2.1` | a release, never overwritten: [the releases](https://github.com/zebrunner/mcloud-ios-connector/releases) |
-| `<version>-develop-latest` | the newest build of the `develop` branch, the only one kept (its label `org.opencontainers.image.version` is `<version>-develop-<sha>`, the first 7 characters of the commit) |
+| `<version>` | a release, never overwritten: [the releases](https://github.com/zebrunner/mcloud-ios-connector/releases) |
+| `develop-latest` | the newest build of the `develop` branch, the only one kept (its label `org.opencontainers.image.version` is `develop-<sha>`, the first 7 characters of the commit) |
 
-Use a release in production. The other tags are the builds of the earlier processes and are not supported.
+Use a release in production. The other tags (e.g. `<version>-develop-latest`) are the builds of the earlier processes and are not supported.

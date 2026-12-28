@@ -9,6 +9,7 @@ cd "$REPO" || exit 1
 
 # a run of WDA longer than 1 second is a start (60 in the image)
 sed -e "s#/opt/zebrunner/#${REPO}/#g" -e "s#/tmp/log/#${WORK}/log/#g" -e "s#/tmp/zebrunner/#${WORK}/zebrunner/#g" \
+  -e "s#/run/mcloud/#${WORK}/run/#g" \
   -e "s#^lockdownDir=\"/var/lib/lockdown\"#lockdownDir=\"${WORK}/lockdown\"#" \
   -e "s#local wdaStableSec=60#local wdaStableSec=1#" -e "s#^READD_INTERVAL=30#READD_INTERVAL=0#" entrypoint.sh > "${WORK}/entrypoint.sh"
 mkdir -p "${WORK}/log" "${WORK}/zebrunner"
@@ -34,10 +35,26 @@ record_stub go-ncm
 record_stub netmuxd
 # mcloud-ios: with FAKE_NETMUXD=1 the network device is in netmuxd (the netmuxd.listed file) after an add-network-device
 # that reaches it: FAKE_WIFI=away never, FAKE_WIFI_BACK the number of the adds before it is reachable; the other calls
-# answer like netmuxd
+# answer like netmuxd. lockdown: FAKE_LOCKDOWN=refused (InvalidHostID) or timeout fails the first FAKE_LOCKDOWN_FAILS
+# sessions (all without it); the first session that works again finds the pair record of a new pairing (record-2)
 # the stub body is expanded when the stub runs
 # shellcheck disable=SC2016
 stub mcloud-ios '(IFS="|"; echo "mcloud-ios|$*") >> "$FAKE_WORK/calls.log"
+if [[ "$1" == lockdown ]]; then
+  n=$(cat "$FAKE_WORK/lockdown.n" 2> /dev/null || echo 0)
+  echo $((n + 1)) > "$FAKE_WORK/lockdown.n"
+  if [[ -n "$FAKE_LOCKDOWN_FAILS" && "$n" -ge "$FAKE_LOCKDOWN_FAILS" ]]; then
+    [[ "$n" -eq "$FAKE_LOCKDOWN_FAILS" && "$FAKE_LOCKDOWN" == refused ]] && echo record-2 > "$FAKE_WORK/lockdown/${DEVICE_UDID}.plist"
+    echo "StartSession=OK"
+    exit 0
+  fi
+  case "$FAKE_LOCKDOWN" in
+    refused) echo "error: StartSession failed: {EnableSessionSSL:false Request: SessionID: Error:} error: failed to start new lockdown session: InvalidHostID"; exit 1 ;;
+    timeout) echo "error: lockdown of the device did not answer within 20s"; exit 1 ;;
+  esac
+  echo "StartSession=OK"
+  exit 0
+fi
 [[ "$FAKE_NETMUXD" == 1 ]] || exit 0
 n=$(cat "$FAKE_WORK/add.n" 2> /dev/null || echo 0)
 echo $((n + 1)) > "$FAKE_WORK/add.n"
@@ -53,6 +70,11 @@ realJq="$(command -v jq)"
 stub jq "if [[ \"\$1\" == --raw-input ]]; then cat; else exec '${realJq}' \"\$@\"; fi"
 stub hostname 'echo "172.18.0.5 fd00::5"'
 record_stub tail
+# pkill: logged, then the real one (the stop of the entrypoint ends the children of its background functions)
+realPkill="$(command -v pkill)"
+[[ -n "$realPkill" ]] || skip "requires pkill"
+stub pkill "(IFS='|'; echo \"pkill|\$*\") >> '${WORK}/calls.log'
+exec '${realPkill}' \"\$@\""
 # the entrypoint holder sleeps 33 seconds between the WDA checks: before the first one WDA stops answering,
 # with FAKE_FLAP=1 it answers again before the second one;
 # a failing background process (FAKE_PGREP is not ok) is awaited, its failure is the file with the exit code;
@@ -62,6 +84,15 @@ record_stub tail
 stub sleep 'if [[ "$1" == 7 ]]; then
   # the refresh of the peer filter (PEER_FILTER_INTERVAL=7 of the tests)
   exec /bin/sleep 0.3
+fi
+# the holder while lockdown refuses the pair record: the 5th pause stops the entrypoint (SIGTERM)
+if [[ "$1" == 30 ]]; then
+  n=$(cat "$FAKE_WORK/sleep30.n" 2> /dev/null || echo 0)
+  echo $((n + 1)) > "$FAKE_WORK/sleep30.n"
+  if [[ "$n" -ge 4 ]]; then
+    kill -TERM "$PPID"
+    exec /bin/sleep 30
+  fi
 fi
 if [[ "$1" == 33 && "$FAKE_STOP" == 1 ]]; then
   kill -TERM "$PPID"
@@ -168,6 +199,17 @@ case "$1" in
     [[ "$FAKE_DEVICE" == flaky && "$n" -lt "$FAKE_INFO_FAILS" ]] && { echo "device not found"; exit 1; }
     [[ "$FAKE_DEVICE" == absent ]] && { echo "device not found"; exit 1; }
     [[ "$FAKE_DEVICE" == missing ]] && { echo "failed getting info"; exit 1; }
+    # refused: lockdown of the device refuses the pair record of the host
+    # refused: lockdown of the device refuses the pair record of the host, the first FAKE_INFO_FAILS times (0: always),
+    # then the device is paired again (record-2); unplugged: it refuses twice, then it is gone
+    if [[ ("$FAKE_DEVICE" == refused && ("$FAKE_INFO_FAILS" -eq 0 || "$n" -lt "$FAKE_INFO_FAILS")) ||
+      ("$FAKE_DEVICE" == unplugged && "$n" -lt 2) ]]; then
+      echo "{\"err\":\"StartSession failed: {EnableSessionSSL:false Request: SessionID: Error:} error: failed to start new lockdown session: InvalidHostID\",\"level\":\"fatal\",\"msg\":\"failed getting info\"}"
+      exit 1
+    fi
+    [[ "$FAKE_DEVICE" == unplugged ]] && { echo "device not found"; exit 1; }
+    [[ "$FAKE_DEVICE" == refused && "$n" -eq "$FAKE_INFO_FAILS" && -d "$FAKE_WORK/lockdown" ]] &&
+      echo record-2 > "$FAKE_WORK/lockdown/${DEVICE_UDID}.plist"
     # paired: answers with the pair record of the lockdown folder only; untrusted: the device refuses the record,
     # usbmuxd removes it
     record="$FAKE_WORK/lockdown/${DEVICE_UDID}.plist"
@@ -205,6 +247,12 @@ case "$1" in
     # hang-ide: the same on iOS 17+ with the path of Xcode 15 of go-ios, only the line of the failure
     if [[ "$FAKE_RUNWDA" == hang-ide ]]; then
       echo "{\"level\":\"ERROR\",\"msg\":\"Failed running WDA\",\"error\":\"runXUITestWithBundleIdsXcode15Ctx: cannot initiate a IDE session: Timed out waiting for response for message:1 channel:1\"}"
+      exit 1
+    fi
+    # refused: WDA answers (it was started before), the next start fails on lockdown that refuses the pair record
+    if [[ "$FAKE_RUNWDA" == refused ]]; then
+      touch "$FAKE_WORK/wda_ok"
+      echo "{\"level\":\"ERROR\",\"msg\":\"Failed running WDA\",\"error\":\"StartSession failed: {EnableSessionSSL:false Request: SessionID: Error:} error: failed to start new lockdown session: InvalidHostID\"}"
       exit 1
     fi
     # FAKE_DROP=runwda: the network device leaves netmuxd while WDA starts
@@ -280,6 +328,10 @@ scenario() {
   FAKE_WIFI=ok
   FAKE_WIFI_BACK=0
   FAKE_DROP=none
+  FAKE_LOCKDOWN=ok
+  FAKE_LOCKDOWN_FAILS=''
+  export FAKE_LOCKDOWN FAKE_LOCKDOWN_FAILS
+  rm -rf "${WORK:?}/run"
   rm -f "${WORK}/netmuxd.listed"
   export FAKE_REBOOT FAKE_PS FAKE_NETMUXD FAKE_WIFI FAKE_WIFI_BACK FAKE_DROP
   DEVICE_UNAVAILABLE_TIMEOUT=600
@@ -299,6 +351,7 @@ scenario() {
   unset DEBUG VERBOSE TEST_RUNNER_BUNDLE_ID XCTEST_CONFIG DEVICE_WDA_PORT DEVICE_MJPEG_PORT
   unset ALLOW_REBOOT WDA_FAILURES_BEFORE_REBOOT REBOOT_INTERVAL WDA_BIND_ADDRESS REBOOT_CONFIRM_TIMEOUT
   unset CONNECTOR_PEERS PEER_FILTER_INTERVAL FAKE_IPTABLES DDI_DOWNLOAD SHARE_WDA_LOG WDA_BUSY_TIMEOUT FAKE_SS FAKE_SS_TIMES
+  unset LOCKDOWN_CHECK_INTERVAL
   rm -f "${WORK}/peers"
   export FAKE_PASSCODE=0
 }
@@ -349,6 +402,12 @@ for var in POLLING_SEC USBMUXD_PORT WDA_PORT MJPEG_PORT WDA_WAIT_TIMEOUT DEVICE_
     check "${var}='${value}' exits with 0" "0" "$STATUS"
   done
 done
+
+scenario
+LOCKDOWN_CHECK_INTERVAL=5m
+export LOCKDOWN_CHECK_INTERVAL
+run_entrypoint
+check_contains "invalid LOCKDOWN_CHECK_INTERVAL is reported" "LOCKDOWN_CHECK_INTERVAL must be a non-negative integer, but it is '5m'." "$OUT"
 
 scenario
 POLLING_SEC=abc
@@ -1690,7 +1749,8 @@ rm "${WORK}/wda_ok"
 run_entrypoint
 check "netmuxd serves the network device" "--disable-usb|--disable-mdns|--plist-storage|/var/lib/lockdown" "$(calls netmuxd)"
 check "usbmuxd is not started for a wireless device" "" "$(calls usbmuxd)"
-check "the device is added to netmuxd by its address" "add-network-device|00008030-TEST|192.168.88.20" "$(calls mcloud-ios)"
+check "the device is added to netmuxd by its address" "add-network-device|00008030-TEST|192.168.88.20" \
+  "$(calls mcloud-ios | grep -v '^lockdown|')"
 check_contains "the socket of netmuxd is forwarded to the port" "TCP-LISTEN:2222,reuseaddr,fork|UNIX-CONNECT:/var/run/usbmuxd" "$(calls socat)"
 check_contains "missing pair record is reported" "No pair record /var/lib/lockdown/00008030-TEST.plist" "$OUT"
 check "wireless device has no ncm" "" "$(calls go-ncm)"
@@ -1706,7 +1766,7 @@ USBMUXD_SOCKET_ADDRESS=host.docker.internal:2222
 export USBMUXD_SOCKET_ADDRESS
 run_entrypoint
 check "netmuxd is not started for an external usbmuxd" "" "$(calls netmuxd)"
-check "no device is added to an external usbmuxd" "" "$(calls mcloud-ios)"
+check "no device is added to an external usbmuxd" "" "$(calls mcloud-ios | grep -v '^lockdown|')"
 check_contains "the external usbmuxd is forwarded to the port" "TCP-LISTEN:2222,reuseaddr,fork|TCP:host.docker.internal:2222" "$(calls socat)"
 
 section "wireless: the device is added to netmuxd again"
@@ -1803,6 +1863,163 @@ FAKE_STOP=1
 run_entrypoint
 check "the device of an external usbmuxd is not checked in netmuxd" "0" "$(count '^list' "$(calls ios)")"
 
+section "lockdown health"
+refused="${WORK}/run/lockdown-refused"
+record="${WORK}/lockdown/00008030-TEST.plist"
+backup="${WORK}/lockdown/backup/00008030-TEST.plist"
+# healthcheck: the exit status of the HEALTHCHECK command of the Dockerfile with the paths and the stubs of the tests
+healthcheck() {
+  local command
+  command="$(sed -n 's/^    CMD \["sh", "-c", "\(.*\)"\]$/\1/p' Dockerfile | sed -e 's/\\"/"/g' -e "s#/run/mcloud/#${WORK}/run/#g")"
+  PATH="${WORK}/bin:${PATH}" sh -c "$command" > /dev/null 2>&1
+  echo $?
+}
+# lockdown_checks: the number of the lockdown sessions of the last run
+lockdown_checks() {
+  count '^lockdown|00008030-TEST$' "$(calls mcloud-ios)"
+}
+
+scenario
+run_entrypoint
+check "lockdown is checked by the holder" "lockdown|00008030-TEST" "$(calls mcloud-ios | sort -u)"
+check "lockdown is checked once per LOCKDOWN_CHECK_INTERVAL, not on every check of WDA" "1" "$(lockdown_checks)"
+check "a device that accepts the pair record has no state file" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+touch "${WORK}/wda_ok"
+check "the healthcheck passes with WDA and lockdown" "0" "$(healthcheck)"
+
+scenario
+FAKE_LOCKDOWN=refused
+run_entrypoint
+check "the refusal of the pair record is the state file with its reason" "InvalidHostID" "$(cat "$refused" 2> /dev/null)"
+check "the refusal is logged once" "1" "$(count '\[ERROR\] The device does not accept the pair record of this host (InvalidHostID): error: StartSession failed' "$OUT")"
+check_contains "the hint tells the pairing with the supervision identity" \
+  "paired again by mcloud-agent with the supervision identity (MDM_SUPERVISION_P12 of the agent), by hand: P12_PASSWORD=... ios pair --p12file=<supervision.p12> --udid=00008030-TEST" "$OUT"
+check_contains "the hint tells the Trust dialog of a device that is not supervised" "unplug and plug it, unlock it and tap Trust" "$OUT"
+check "lockdown is checked at every check of the holder while it refuses the pair record" "5" "$(lockdown_checks)"
+check "the holder checks lockdown every 30 seconds while it refuses the pair record" "5" "$(cat "${WORK}/sleep30.n" 2> /dev/null)"
+check_contains "the forwarding of WDA is stopped" "-f|ios forward 8100 " "$(calls pkill)"
+check_contains "the forwarding of MJPEG is stopped" "-f|ios forward 8101 " "$(calls pkill)"
+check_not_contains "WDA is not checked while lockdown refuses the pair record" "Wda status is BROKEN!" "$OUT"
+check "WDA is not restarted" "0" "$(count '^runwda' "$(calls ios)")"
+check "the device is not rebooted" "0" "$(count '^reboot' "$(calls ios)")"
+touch "${WORK}/wda_ok"
+check "the healthcheck fails while lockdown refuses the pair record" "1" "$(healthcheck)"
+rm -f "$refused"
+check "the healthcheck passes again without the state file" "0" "$(healthcheck)"
+
+scenario
+FAKE_LOCKDOWN=refused
+FAKE_LOCKDOWN_FAILS=2
+mkdir -p "${WORK}/lockdown"
+echo record-1 > "$record"
+run_entrypoint
+check_contains "the device that is paired again is logged" "The device accepts the pair record of this host again." "$OUT"
+check "the state file is removed when lockdown accepts the pair record again" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+check "the pair record of the new pairing is backed up" "record-2" "$(cat "$backup" 2> /dev/null)"
+check "WDA is checked again after the refusal" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
+check "the refusal is logged once" "1" "$(count 'does not accept the pair record of this host' "$OUT")"
+
+scenario
+FAKE_LOCKDOWN="timeout"
+run_entrypoint
+check "a lockdown that does not answer is not a refusal" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+check_contains "a lockdown that does not answer is reported" "Lockdown of the device is not checked: error: lockdown of the device did not answer within 20s" "$OUT"
+check_not_contains "a lockdown that does not answer does not log the refusal" "does not accept the pair record" "$OUT"
+check "WDA is checked as before" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
+
+scenario
+FAKE_LOCKDOWN=refused
+LOCKDOWN_CHECK_INTERVAL=0
+export LOCKDOWN_CHECK_INTERVAL
+run_entrypoint
+check "LOCKDOWN_CHECK_INTERVAL=0 does not check lockdown" "0" "$(lockdown_checks)"
+check "LOCKDOWN_CHECK_INTERVAL=0 has no state file" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+check "LOCKDOWN_CHECK_INTERVAL=0: WDA is checked as before" "4" "$(count 'Wda status is BROKEN!' "$OUT")"
+
+# the start of a device that refuses the pair record: it waits in the running container, the 5th wait of 30 seconds
+# stops it (SIGTERM of the sleep stub)
+scenario
+HOST_OS=LINUX
+FAKE_DEVICE=refused
+rm "${WORK}/wda_ok"
+started="$SECONDS"
+run_entrypoint
+check "a device that refuses the pair record at the start has the state file" "InvalidHostID" "$(cat "$refused" 2> /dev/null)"
+check "the refusal at the start is logged once over the polls" "1" "$(count '\[ERROR\] The device does not accept the pair record' "$OUT")"
+check "the wait is logged once" "1" "$(count 'Waiting for the device to accept the pair record of this host (InvalidHostID)' "$OUT")"
+check "the device is polled every 30 seconds while it refuses the pair record" "5" "$(cat "${WORK}/sleep30.n" 2> /dev/null)"
+check_not_contains "a device that refuses the pair record at the start does not restart" "Restarting!" "$OUT"
+check "a device that refuses the pair record at the start exits only on SIGTERM" "1" "$(count 'Exiting!' "$OUT")"
+check "WDA is not started while the device refuses the pair record" "0" "$(count '^runwda' "$(calls ios)")"
+check "the WDA ports are not forwarded while the device refuses the pair record" "0" "$(count '^forward' "$(calls ios)")"
+check "the healthcheck fails while the device waits" "1" "$(healthcheck)"
+check_contains "SIGTERM ends the wait" "Stopped. Exiting!" "$OUT"
+check "SIGTERM while waiting exits with 0" "0" "$STATUS"
+check "SIGTERM ends the wait at once" "true" "$([[ $((SECONDS - started)) -lt 10 ]] && echo true || echo false)"
+rerun_entrypoint nowda
+check "the refusal is not logged again after a restart" "0" "$(count '\[ERROR\] The device does not accept the pair record' "$OUT")"
+
+scenario
+HOST_OS=LINUX
+FAKE_DEVICE=refused
+FAKE_INFO_FAILS=2
+mkdir -p "${WORK}/lockdown"
+echo record-1 > "$record"
+rm "${WORK}/wda_ok"
+run_entrypoint
+check "the device is awaited until it accepts the pair record" "2" "$(cat "${WORK}/sleep30.n" 2> /dev/null)"
+check_contains "the device that accepts the pair record at the start is logged" "The device accepts the pair record of this host again." "$OUT"
+check "the state file is removed at the start" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+check "the pair record of the new pairing is backed up at the start" "record-2" "$(cat "$backup" 2> /dev/null)"
+check "WDA starts after the wait" "1" "$(count '^runwda' "$(calls ios)")"
+check_contains "the WDA port is forwarded after the wait" "forward 8100 8100" "$(calls ios)"
+check_contains "WDA becomes healthy after the wait" "Wda status is OK!" "$OUT"
+
+scenario
+FAKE_DEVICE=refused
+mkdir -p "${WORK}/zebrunner"
+echo $(($(date +%s) - 700)) > "${WORK}/zebrunner/device-unavailable-since"
+run_entrypoint
+check_not_contains "the wait does not count for DEVICE_UNAVAILABLE_TIMEOUT" "not more than 600 allowed" "$OUT"
+check "the wait resets the time of the unavailable device" "false" \
+  "$([[ -e "${WORK}/zebrunner/device-unavailable-since" ]] && echo true || echo false)"
+
+scenario
+FAKE_DEVICE=unplugged
+run_entrypoint
+check_contains "a device unplugged while it waits is not found" "Device is not found '00008030-TEST'!" "$OUT"
+check "a device unplugged while it waits is polled 10 times" "12" "$(count '^info --udid=00008030-TEST' "$(calls ios)")"
+check_contains "a device unplugged while it waits is unavailable as before" "Device is not available:" "$OUT"
+check "a device unplugged while it waits restarts within its budget" "1" "$STATUS"
+check "the budget of the unplugged device starts at its unplug" "true" \
+  "$([[ $(($(date +%s) - $(cat "${WORK}/zebrunner/device-unavailable-since"))) -lt 60 ]] && echo true || echo false)"
+
+scenario
+FAKE_DEVICE=absent
+run_entrypoint
+check "a device that is not found is polled 10 times as before" "10" "$(count '^info --udid=00008030-TEST' "$(calls ios)")"
+check "a device that is not found restarts within its budget as before" "1" "$STATUS"
+check "a device that is not found has no state file" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+check_not_contains "a device that is not found is not awaited" "Waiting for the device to accept" "$OUT"
+
+scenario
+FAKE_DEVICE=refused
+LOCKDOWN_CHECK_INTERVAL=0
+export LOCKDOWN_CHECK_INTERVAL
+run_entrypoint
+check "LOCKDOWN_CHECK_INTERVAL=0: a refusal at the start restarts as before" "1" "$STATUS"
+check "LOCKDOWN_CHECK_INTERVAL=0: no state file at the start" "false" "$([[ -e "$refused" ]] && echo true || echo false)"
+
+scenario
+HOST_OS=LINUX
+FAKE_RUNWDA=refused
+rm "${WORK}/wda_ok"
+run_entrypoint
+check_contains "a refusal in the output of runwda is detected" "The device does not accept the pair record of this host (InvalidHostID)" "$OUT"
+check "WDA is not started again while lockdown refuses the pair record" "1" "$(count '^runwda' "$(calls ios)")"
+check_not_contains "WDA that can't start on lockdown does not stop the container" "Can't run WDA. Exiting!" "$OUT"
+check_contains "the holder finds that lockdown accepts the pair record" "The device accepts the pair record of this host again." "$OUT"
+
 section "proxy: WDA of another tool"
 scenario
 DEVICE_CONNECTION=proxy
@@ -1815,6 +2032,7 @@ check_contains "WDA port is relayed" "TCP-LISTEN:8100,reuseaddr,fork|TCP:192.168
 check_contains "MJPEG port is relayed" "TCP-LISTEN:8101,reuseaddr,fork|TCP:192.168.88.30:18101" "$(calls socat)"
 check "no usbmuxd for the proxy" "" "$(calls usbmuxd)$(calls netmuxd)"
 check "no go-ios for the proxy" "" "$(calls ios)"
+check "no lockdown check for the proxy" "" "$(calls mcloud-ios)"
 check_contains "relayed WDA becomes healthy" "Wda status is OK!" "$OUT"
 check_contains "lost relayed WDA is reported" "Wda status is BROKEN!" "$OUT"
 check "lost relayed WDA exits with 1" "1" "$STATUS"
@@ -1863,6 +2081,7 @@ check_contains "MJPEG port of the simulator is relayed" "TCP-LISTEN:8101,reusead
 check_contains "ssh of the host is relayed for appium" "TCP-LISTEN:22,reuseaddr,fork|TCP:host.docker.internal:22" "$(calls socat)"
 check "no usbmuxd for a simulator" "" "$(calls usbmuxd)$(calls netmuxd)"
 check "no go-ios for a simulator" "" "$(calls ios)"
+check "no lockdown check for a simulator" "" "$(calls mcloud-ios)"
 check_contains "WDA of the simulator becomes healthy" "Wda status is OK!" "$OUT"
 
 sim_scenario
