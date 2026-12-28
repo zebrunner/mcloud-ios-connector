@@ -100,6 +100,8 @@ ENV DEVICE_UDID="" \
     WDA_WAIT_TIMEOUT=30 \
     # how long a request of a client may keep WDA busy before the holder counts its unanswered status again
     WDA_BUSY_TIMEOUT=300 \
+    # how often the holder checks that lockdown of the device accepts the pair record of the host, 0: never
+    LOCKDOWN_CHECK_INTERVAL=300 \
     # a reboot of the device when WDA can't start because testmanagerd of the device does not answer
     ALLOW_REBOOT=false \
     WDA_FAILURES_BEFORE_REBOOT=3 \
@@ -164,6 +166,7 @@ LABEL org.opencontainers.image.title="Zebrunner MCloud iOS Connector" \
 ENTRYPOINT ["/opt/zebrunner/entrypoint.sh"]
 
 # every 10 s while the container starts, then every minute: docker does not act on unhealthy, and every check is a
-# docker exec of ~60 ms of CPU, which adds up on a host with many devices
+# docker exec of ~60 ms of CPU, which adds up on a host with many devices; unhealthy also while lockdown of the device
+# refuses the pair record of the host (the state file of entrypoint.sh)
 HEALTHCHECK --interval=60s --timeout=5s --start-period=120s --start-interval=10s --retries=3 \
-    CMD ["sh", "-c", "curl -s -o /dev/null -w '%{http_code}' --max-time 4 \"http://${WDA_HOST}:${WDA_PORT}/status\" | grep -q 200 || exit 1"]
+    CMD ["sh", "-c", "test ! -e /run/mcloud/lockdown-refused && curl -s -o /dev/null -w '%{http_code}' --max-time 4 \"http://${WDA_HOST}:${WDA_PORT}/status\" | grep -q 200 || exit 1"]
